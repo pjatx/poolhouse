@@ -2,7 +2,7 @@
 
 Run one gateway on the computer where your MCP clients run. An editor, a terminal session and a scheduled job on that computer can use the same server. The website has no part in the connection.
 
-The commands below run from a stable checkout of this repo with [uv](https://docs.astral.sh/uv/getting-started/installation/) installed. On macOS you can leave Poolhouse running after you close the terminal. For a one-off session, use the foreground command.
+The commands below run from a stable checkout of this repo with [uv](https://docs.astral.sh/uv/getting-started/installation/) installed. On macOS and Linux with systemd you can leave Poolhouse running after you close the terminal. For a one-off session, use the foreground command.
 
 ## Guided setup
 
@@ -50,9 +50,11 @@ Supply the passes in the gateway's environment and start the process.
 
 Leave this terminal open. Ctrl-C stops the gateway. To load a different registry, use `./poolhouse serve path/to/servers.json`. The original `uv run --locked poolhouse.py examples/linear.json` form still works.
 
-### At login on macOS
+### Install a background service
 
-Stop any foreground gateway first. The login service needs the same environment on every launch. A login service doesn't inherit the exports from your current terminal. Pick one of these options.
+Stop any foreground gateway first. Run the installer as the account that runs your agents. Poolhouse uses launchd on macOS and systemd on Linux. On machines without a user service manager, use [foreground mode](#in-the-foreground).
+
+A background service needs its environment on every launch. Shell exports alone won't survive a reboot. Pick one of these options.
 
 - **Secret manager.** Provide an executable wrapper that supplies the environment using your manager and ends by running the supplied command with `exec "$@"`. Run `./poolhouse install --wrapper /absolute/path/to/your-wrapper`.
 - **Private environment file.** Use your existing secret manager to provision a file outside the checkout with one `NAME=value` entry per required variable. Keep the file readable only by you. Then run the following commands.
@@ -63,9 +65,27 @@ chmod 600 ~/.config/poolhouse/service.env
 ./poolhouse status
 ```
 
-Installation creates `~/Library/LaunchAgents/wtf.poolhouse.gateway.plist` and starts the service in your macOS GUI login. The plist records the checkout path, startup command and executable search path. It contains no generated passes. Keep the checkout in place. To move it or change how the environment loads, uninstall from the old location first, then reinstall.
+The installer records your startup command, executable search path and checkout location. Keep the checkout in place. To move it or change the startup environment source, uninstall from the old location first, then reinstall. To apply edits to the existing environment file, run `./poolhouse restart`.
+
+### At login on macOS
+
+Installation creates `~/Library/LaunchAgents/wtf.poolhouse.gateway.plist` and starts the service in your macOS GUI login.
 
 Apple’s [launchd](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html) supervises the gateway. Poolhouse supervises each MCP server separately. The service starts **after you log in** following a reboot. A Mac waiting at the login screen has no active user LaunchAgent. For a headless machine, account for that before relying on scheduled jobs. Automatic login is outside Poolhouse’s control.
+
+### On Linux with systemd
+
+The installer creates `poolhouse.service` in `~/.config/systemd/user/` (or `$XDG_CONFIG_HOME/systemd/user/`) and enables and starts it with `systemctl --user`. Use the same Poolhouse commands as on macOS. To check the service manager and recent startup logs, run the following as your usual user.
+
+```sh
+systemctl --user status poolhouse.service
+journalctl --user -u poolhouse.service -n 50
+loginctl show-user "$USER" -p Linger
+```
+
+**For unattended machines**, check the last line. With `Linger=yes`, the user manager starts at boot and stays up after logout. Otherwise, expect Poolhouse to start when you sign in and potentially stop after the last session closes. On a dedicated host, you can opt into boot-time startup with `loginctl enable-linger "$USER"`. Your system may require administrator approval. Ensure the checkout and startup environment are available before login.
+
+[User lingering](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) affects all services for that user. Poolhouse leaves this setting alone on both install and uninstall. To undo a change you made solely for Poolhouse, use `loginctl disable-linger "$USER"` after checking other user services.
 
 ### Connect and check
 
@@ -107,8 +127,8 @@ To add tools to an existing server, change that server's own configuration or im
 | A child exits, fails to start or stops answering an idle health check | Its route returns 503 while unavailable. Poolhouse retries that child after 2, 4, 8 seconds and so on, up to 60 seconds. Other children keep running. |
 | A required setting is absent or a client pass is invalid | The affected route stays disabled. Check the client passes and required variables, then restart. |
 | A tool call is in progress during a restart | It may fail. Poolhouse doesn't replay it. Check whether a write landed before retrying. |
-| The gateway exits while installed | macOS relaunches it with a 30-second throttle. On each start it reloads the saved registry and startup environment and starts a fresh copy of each configured server. |
-| You stop the login service | `./poolhouse stop` unloads it for this login. `./poolhouse start` starts it again. It starts automatically at the next login. |
-| You want to disable automatic startup | `./poolhouse uninstall` removes the login agent. The registry, credentials and client settings remain yours. |
+| The gateway exits while installed | Linux systemd waits 30 seconds before relaunching it. macOS launchd throttles repeated starts to 30-second intervals. On each start it reloads the saved registry and startup environment and starts a fresh copy of each configured server. |
+| You stop the service | `./poolhouse stop` stops it until you run `./poolhouse start` or the next user manager startup. With Linux lingering, logging out and back in can leave it stopped. |
+| You want to disable automatic startup | `./poolhouse uninstall` removes the user service. The registry, credentials and client settings remain yours. |
 
 The loopback-only `GET /healthz` endpoint reports server names, states, restart counts and a registry fingerprint. Other processes on the same machine can read it. Use this on a computer you trust. Poolhouse forwards tool requests only to a server allowed for the presented pass.

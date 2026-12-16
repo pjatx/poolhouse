@@ -2,7 +2,7 @@
 
 [![Pool rule No. 1. No running duplicate MCP servers. Five coding sessions share three servers through Poolhouse.](site/social.png)](https://poolhouse.wtf/)
 
-[Try the interactive pool](https://poolhouse.wtf/) · [Quick start](#quick-start) · [Run at login](OPERATIONS.md) · [Server cookbook](COOKBOOK.md) · [Connect a client](#connect-a-client)
+[Try the interactive pool](https://poolhouse.wtf/) · [Quick start](#quick-start) · [Run in the background](OPERATIONS.md#install-a-background-service) · [Server cookbook](COOKBOOK.md) · [Connect a client](#connect-a-client)
 
 Open a second coding session and you might start a second copy of every local MCP server. Open five sessions with the same three servers and you can end up running 15 processes.
 
@@ -38,17 +38,17 @@ Set up [client passes](#client-passes), start the gateway and replace the select
 
 ## Keep it running
 
-Poolhouse runs on the machine where your agents run. Use the foreground command for a quick trial, or install the macOS login service for daily use. If one server crashes, Poolhouse retries that server while the others keep running.
+Poolhouse runs on the machine where your agents run. Use the foreground command for a quick trial, or install the macOS or Linux user service for daily use. If one server crashes, Poolhouse retries that server while the others keep running.
 
 | I want to… | Command |
 | --- | --- |
 | Add a server from a recipe | `./poolhouse add examples/context7.json --client editor --client terminal` |
 | See configured servers and client URLs | `./poolhouse list` |
 | Run with my current environment | `./poolhouse serve` |
-| Start at login on macOS | [Choose a startup environment and install](OPERATIONS.md#at-login-on-macos) |
+| Run in the background on macOS or Linux | [Install with launchd or systemd](OPERATIONS.md#install-a-background-service) |
 | Check live health | `./poolhouse status` |
 | Remove a server | `./poolhouse remove context7` |
-| Apply registry changes to the login service | `./poolhouse restart` |
+| Apply registry changes to the user service | `./poolhouse restart` |
 
 Set up [client passes](#client-passes) before starting. Registry edits take effect on restart. [Read the operations guide](OPERATIONS.md) for service controls, recovery and removal.
 

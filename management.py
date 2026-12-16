@@ -1,4 +1,4 @@
-"""Manage a user's local Poolhouse registry and optional macOS LaunchAgent."""
+"""Manage a user's local Poolhouse registry and optional macOS or Linux user service."""
 
 import argparse
 import asyncio
@@ -17,6 +17,7 @@ import httpx
 
 ROOT = Path(__file__).resolve().parent
 LABEL = "wtf.poolhouse.gateway"
+UNIT = "poolhouse.service"
 COMMANDS = (
     "init",
     "config",
@@ -136,7 +137,7 @@ def status(authority, entries):
     )
 
 
-def make_agent(registry, env_file, wrapper):
+def service_command(registry, env_file, wrapper):
     python = Path(sys.executable)
     args = [str(python), str(ROOT / "poolhouse.py"), "serve", str(registry)]
     if wrapper:
@@ -152,10 +153,22 @@ def make_agent(registry, env_file, wrapper):
         uv = shutil.which("uv")
         if not uv:
             raise ValueError("Install uv before setting up automatic startup")
-        args = [uv, "run", "--locked", "--env-file", str(source), *args]
+        args = [
+            str(Path(uv).absolute()),
+            "run",
+            "--locked",
+            "--env-file",
+            # uv accepts multiple space-separated paths in one --env-file argument.
+            str(source).replace("\\", "\\\\").replace(" ", "\\ "),
+            *args,
+        ]
+    return args
+
+
+def make_agent(registry, env_file, wrapper):
     return {
         "Label": LABEL,
-        "ProgramArguments": args,
+        "ProgramArguments": service_command(registry, env_file, wrapper),
         "WorkingDirectory": str(ROOT),
         "RunAtLoad": True,
         "KeepAlive": True,
@@ -186,10 +199,126 @@ def check_port(authority):
             ) from exc
 
 
+def unit_text(value):
+    if any(ord(c) < 32 for c in value):
+        raise ValueError("Service paths must be on one line without control characters")
+    return value.replace("%", "%%")
+
+
+def unit_arg(value):
+    return '"' + unit_text(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def make_unit(registry, env_file, wrapper):
+    command = service_command(registry, env_file, wrapper)
+    # The colon prefix keeps systemd from expanding dollar signs in arguments.
+    return f"""[Unit]
+Description=Poolhouse local MCP gateway
+
+[Service]
+Type=exec
+WorkingDirectory={unit_text(str(ROOT))}
+Environment={unit_arg("PATH=" + os.environ["PATH"])}
+ExecStart=:{" ".join(unit_arg(arg) for arg in command)}
+SuccessExitStatus=143
+Restart=always
+RestartSec=30s
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def systemctl(*args):
+    try:
+        result = subprocess.run(
+            ["systemctl", "--user", *args], capture_output=True, text=True, check=False
+        )
+    except FileNotFoundError as exc:
+        raise ValueError(
+            "systemctl unavailable. Use ./poolhouse serve instead."
+        ) from exc
+    if result.returncode:
+        raise ValueError(
+            f"systemctl --user {args[0]} failed. Check your systemd user session and journalctl --user -u {UNIT}."
+        )
+    return result.stdout.strip()
+
+
+def linux_service(args, registry, authority):
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    if not config.is_absolute():
+        raise ValueError("XDG_CONFIG_HOME must be absolute")
+    path = config / "systemd/user" / UNIT
+    action = args.action
+    if action == "install":
+        if (
+            path.is_symlink()
+            or path.exists()
+            or systemctl("show", "-p", "LoadState", "--value", UNIT) != "not-found"
+        ):
+            raise ValueError(
+                f"{UNIT} already exists. Use start or restart if installed."
+            )
+        check_port(authority)
+        unit = make_unit(registry, args.env_file, args.wrapper)
+        write_private(path, unit.encode())
+        try:
+            systemctl("daemon-reload")
+            check_fragment(path)
+        except (ValueError, OSError):
+            path.unlink(missing_ok=True)
+            raise
+        try:
+            systemctl("enable", "--now", UNIT)
+        except (ValueError, OSError):
+            systemctl("disable", "--now", UNIT)
+            path.unlink(missing_ok=True)
+            systemctl("daemon-reload")
+            raise
+    else:
+        if path.is_symlink() or not path.is_file():
+            raise ValueError("No managed systemd user service installed")
+        lines = path.read_text(encoding="utf-8").splitlines()
+        if (
+            "Description=Poolhouse local MCP gateway" not in lines
+            or f"WorkingDirectory={unit_text(str(ROOT))}" not in lines
+        ):
+            raise ValueError("This unit does not belong to this checkout")
+        check_fragment(path)
+        if action == "uninstall":
+            systemctl("disable", "--now", UNIT)
+            path.unlink()
+            systemctl("daemon-reload")
+            print("Removed user service. Kept registry and environment files.")
+            return
+        if action == "stop":
+            systemctl("stop", UNIT)
+            print("Stopped. Automatic startup remains enabled.")
+            return
+        if systemctl("show", "-p", "ActiveState", "--value", UNIT) in (
+            "inactive",
+            "failed",
+        ):
+            check_port(authority)
+        systemctl(action, UNIT)
+    print("User service started. Check ./poolhouse status for server readiness.")
+
+
+def check_fragment(path):
+    source = systemctl("show", "-p", "FragmentPath", "--value", UNIT)
+    if not source or Path(source).resolve() != path.resolve():
+        raise ValueError(
+            f"User systemd did not load {path}. Check your unit search path."
+        )
+
+
 def service(args, registry, authority):
+    if sys.platform == "linux":
+        return linux_service(args, registry, authority)
     if sys.platform != "darwin":
         raise ValueError(
-            "Login service management requires macOS. Use ./poolhouse serve instead."
+            "Automatic startup requires macOS or Linux with systemd. Use ./poolhouse serve instead."
         )
     plist = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
     domain = f"gui/{os.getuid()}"
@@ -267,7 +396,9 @@ def main(validate, serve, authority):
     subs.add_parser("serve", help="Run in the foreground").add_argument(
         "file", nargs="?", type=Path, default=registry
     )
-    install = subs.add_parser("install", help="Install and start a macOS login service")
+    install = subs.add_parser(
+        "install", help="Install and start a macOS or Linux user service"
+    )
     source = install.add_mutually_exclusive_group(required=True)
     source.add_argument(
         "--env-file", type=Path, help="Private file for uv to load at each startup"
@@ -278,7 +409,7 @@ def main(validate, serve, authority):
         help="Executable that supplies the environment then runs its arguments",
     )
     for action in ["start", "restart", "stop", "uninstall"]:
-        subs.add_parser(action, help=f"{action.capitalize()} the macOS login service")
+        subs.add_parser(action, help=f"{action.capitalize()} the user service")
     argv = sys.argv[1:]
     if argv and not argv[0].startswith("-") and argv[0] not in COMMANDS:
         argv.insert(0, "serve")
