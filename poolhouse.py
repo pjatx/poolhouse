@@ -1,15 +1,14 @@
 """One local stdio child per named route, shared over loopback HTTP."""
 
-import argparse
 import asyncio
 import hmac
-import json
 import logging
 import os
 import re
-from contextlib import AsyncExitStack, asynccontextmanager
+import time
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from datetime import timedelta
-from pathlib import Path
 
 import anyio
 import uvicorn
@@ -17,9 +16,12 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.shared.exceptions import McpError
 from mcp_proxy.proxy_server import create_proxy_server
 from starlette.datastructures import Headers
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
+
+from management import main, revision
 
 HOST = "127.0.0.1"
 PORT = 18790
@@ -54,26 +56,39 @@ def validate(servers):
                 raise ValueError(f"Invalid or reserved environment name for {name}")
 
 
-def prepare(servers, environ):
+def prepare(servers, environ, *, blocked=None):
     validate(servers)
     callers = {client for entry in servers.values() for client in entry["clients"]}
     tokens = {}
+    invalid = set()
     for caller in sorted(callers):
         key = f"POOLHOUSE_{caller.upper()}"
         value = environ.get(key, "")
-        if not re.fullmatch(r"[0-9a-f]{64}", value) or value in tokens.values():
-            raise ValueError(
-                f"Set {key} to a distinct random 32-byte token in lowercase hex"
-            )
+        if not re.fullmatch(r"[0-9a-f]{64}", value):
+            invalid.add(caller)
         tokens[caller] = value
+    invalid.update(
+        caller
+        for caller, value in tokens.items()
+        if list(tokens.values()).count(value) > 1
+    )
+    if invalid and blocked is None:
+        raise ValueError(
+            f"Set POOLHOUSE_{min(invalid).upper()} to a distinct random 32-byte token in lowercase hex"
+        )
 
     plans = {}
     for name, entry in servers.items():
-        env = {}
-        for key in entry.get("env", []):
-            if not environ.get(key):
-                raise ValueError(f"Set {key} before starting {name}")
-            env[key] = environ[key]
+        missing = [key for key in entry.get("env", []) if not environ.get(key)]
+        missing.extend(
+            "POOLHOUSE_" + c.upper() for c in entry["clients"] if c in invalid
+        )
+        if missing:
+            if blocked is None:
+                raise ValueError(f"Set {missing[0]} before starting {name}")
+            blocked[f"/servers/{name}/mcp"] = Route([], state="check environment")
+            continue
+        env = {key: environ[key] for key in entry.get("env", [])}
         process = StdioServerParameters(
             command=entry["command"], args=entry.get("args", []), env=env
         )
@@ -82,60 +97,169 @@ def prepare(servers, environ):
     return plans
 
 
-@asynccontextmanager
-async def gateway(servers, environ):
-    plans = prepare(servers, environ)
-    routes = {}
-    async with AsyncExitStack() as stack:
-        errors = await stack.enter_async_context(await anyio.open_file(os.devnull, "w"))
-        enter = stack.enter_async_context
-        for path, (process, grants) in plans.items():
-            reader, writer = await enter(stdio_client(process, errlog=errors.wrapped))
-            client = await enter(
-                ClientSession(
+class WatchedSession(ClientSession):
+    """Notify the supervisor when the SDK stops reading the child's output."""
+
+    async def _receive_loop(self):
+        try:
+            await super()._receive_loop()
+        finally:
+            self.closed.set()
+
+
+@dataclass
+class Route:
+    grants: list[bytes]
+    state: str = "starting"
+    manager: StreamableHTTPSessionManager | None = None
+    restarts: int = 0
+    active: int = 0
+    ready: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+async def monitor(client, route, ping_interval=60):
+    while True:
+        try:
+            await asyncio.wait_for(client.closed.wait(), ping_interval)
+            return
+        except TimeoutError:
+            if route.active:
+                continue
+        try:
+            await asyncio.wait_for(client.send_ping(), timeout=10)
+        except McpError as error:
+            if error.error.code != -32601:
+                raise
+
+
+async def supervise(process, route, errors, *, retry_base=2, retry_limit=60):
+    delay = retry_base
+    while True:
+        route.state = "starting"
+        started = None
+        try:
+            async with stdio_client(process, errlog=errors) as (reader, writer):
+                session = WatchedSession(
                     reader, writer, read_timeout_seconds=timedelta(seconds=60)
                 )
-            )
-            proxy = await create_proxy_server(client)
-            manager = StreamableHTTPSessionManager(
-                proxy,
-                stateless=True,
-                json_response=True,
-                security_settings=TransportSecuritySettings(
-                    enable_dns_rebinding_protection=True,
-                    allowed_hosts=[AUTHORITY],
-                    allowed_origins=[],
-                ),
-            )
-            await enter(manager.run())
-            routes[path] = manager, grants
+                session.closed = asyncio.Event()
+                async with session as client:
+                    proxy = await asyncio.wait_for(
+                        create_proxy_server(client), timeout=30
+                    )
+                    manager = StreamableHTTPSessionManager(
+                        proxy,
+                        stateless=True,
+                        json_response=True,
+                        security_settings=TransportSecuritySettings(
+                            enable_dns_rebinding_protection=True,
+                            allowed_hosts=[AUTHORITY],
+                            allowed_origins=[],
+                        ),
+                    )
+                    async with manager.run():
+                        route.manager = manager
+                        route.state = "up"
+                        started = time.monotonic()
+                        route.ready.set()
+                        try:
+                            await monitor(client, route)
+                        finally:
+                            route.manager = None
+                            route.state = "down"
+        except (
+            OSError,
+            TimeoutError,
+            McpError,
+            ExceptionGroup,
+            RuntimeError,
+            anyio.BrokenResourceError,
+            anyio.ClosedResourceError,
+        ):
+            # SDK exception details can contain child output. Report state only.
+            route.state = "down"
+        route.ready.set()
+        if started is not None and time.monotonic() - started >= retry_limit:
+            delay = retry_base
+        route.state = "retrying"
+        await asyncio.sleep(delay)
+        route.restarts += 1
+        delay = min(retry_limit, delay * 2)
 
-        async def app(scope, receive, send):
-            headers = Headers(scope=scope)
-            path = scope["path"]
-            if headers.getlist("host") != [AUTHORITY] or "origin" in headers:
-                status = 403
-            elif path not in routes or scope["query_string"]:
-                status = 404
-            elif scope["method"] != "POST":
-                status = 405
-            else:
-                manager, grants = routes[path]
-                auth = headers.getlist("authorization")
-                if len(auth) == 1 and any(
-                    hmac.compare_digest(auth[0].encode("latin-1"), grant)
-                    for grant in grants
-                ):
-                    await manager.handle_request(scope, receive, send)
-                    return
+
+def make_app(routes, registry_revision):
+    async def app(scope, receive, send):
+        headers = Headers(scope=scope)
+        path = scope["path"]
+        if headers.getlist("host") != [AUTHORITY] or "origin" in headers:
+            status = 403
+        elif scope["query_string"]:
+            status = 404
+        elif path == "/healthz" and scope["method"] == "GET":
+            servers = {
+                path.split("/")[2]: {"state": entry.state, "restarts": entry.restarts}
+                for path, entry in routes.items()
+            }
+            response = JSONResponse(
+                {
+                    "service": "poolhouse",
+                    "registry": registry_revision,
+                    "servers": servers,
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+            return await response(scope, receive, send)
+        elif path not in routes:
+            status = 404
+        elif scope["method"] != "POST":
+            status = 405
+        else:
+            route = routes[path]
+            auth = headers.getlist("authorization")
+            if len(auth) != 1 or not any(
+                hmac.compare_digest(auth[0].encode("latin-1"), grant)
+                for grant in route.grants
+            ):
                 status = 401
-            await Response(status_code=status)(scope, receive, send)
+            elif route.manager is None:
+                status = 503
+            else:
+                route.active += 1
+                try:
+                    await route.manager.handle_request(scope, receive, send)
+                    return
+                finally:
+                    route.active -= 1
+        await Response(status_code=status)(scope, receive, send)
 
-        yield app
+    return app
+
+
+@asynccontextmanager
+async def gateway(servers, environ, *, wait_ready=True):
+    routes = {}
+    plans = prepare(servers, environ, blocked=routes) if servers else {}
+    for blocked in routes.values():
+        blocked.ready.set()
+    async with (
+        await anyio.open_file(os.devnull, "w") as errors,
+        asyncio.TaskGroup() as group,
+    ):
+        tasks = []
+        for path, (process, grants) in plans.items():
+            route = routes[path] = Route(grants)
+            tasks.append(group.create_task(supervise(process, route, errors.wrapped)))
+        try:
+            if wait_ready:
+                await asyncio.gather(*(route.ready.wait() for route in routes.values()))
+            yield make_app(routes, revision(servers))
+        finally:
+            for task in tasks:
+                task.cancel()
 
 
 async def serve(servers):
-    async with gateway(servers, os.environ) as app:
+    async with gateway(servers, os.environ, wait_ready=False) as app:
         config = uvicorn.Config(
             app,
             host=HOST,
@@ -154,18 +278,5 @@ async def serve(servers):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("registry", type=Path, help="Trusted local JSON file")
-    args = parser.parse_args()
     logging.disable(logging.WARNING)
-    try:
-        asyncio.run(serve(json.loads(args.registry.read_text(encoding="utf-8"))))
-    except KeyboardInterrupt:
-        pass
-    except (OSError, ValueError) as error:
-        parser.exit(1, f"Poolhouse configuration error. {error}\n")
-    except (ExceptionGroup, RuntimeError, TimeoutError):
-        parser.exit(
-            1,
-            "Poolhouse stopped. Check the server commands and required environment variables.\n",
-        )
+    main(validate, serve, AUTHORITY)

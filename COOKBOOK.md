@@ -4,6 +4,8 @@
 
 Use these recipes when multiple trusted clients on **one machine** each launch the same local stdio server. Hosted MCP endpoints already run remotely. Leave those connections direct. Keep stateful tools such as browsers in their own lane.
 
+Use the commands below for a foreground trial. To keep a recipe running across logins, [import it into your saved registry](OPERATIONS.md#add-or-remove-a-server).
+
 ## Before you start
 
 1. Run the [local demo](README.md#quick-start) first. Pick a recipe and review its JSON. Each file runs a command on your machine.
