@@ -2,5 +2,13 @@
   "name": "poolhouse",
   "compatibility_date": "2026-06-01",
   "workers_dev": true,
-  "assets": { "directory": "./site" }
+  "assets": {
+    "directory": "./site"
+  },
+  "routes": [
+    {
+      "pattern": "poolhouse.wtf",
+      "custom_domain": true
+    }
+  ]
 }
