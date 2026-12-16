@@ -1,8 +1,8 @@
 # Poolhouse
 
-[![Pool rule No. 1. No running duplicate MCP servers. Five coding sessions share three servers through Poolhouse.](site/social.png)](https://poolhouse.plj.workers.dev/)
+[![Pool rule No. 1. No running duplicate MCP servers. Five coding sessions share three servers through Poolhouse.](site/social.png)](https://poolhouse.wtf/)
 
-[Try the interactive pool](https://poolhouse.plj.workers.dev/) · [Quick start](#quick-start) · [Server cookbook](COOKBOOK.md) · [Connect a client](#connect-a-client)
+[Try the interactive pool](https://poolhouse.wtf/) · [Quick start](#quick-start) · [Server cookbook](COOKBOOK.md) · [Connect a client](#connect-a-client)
 
 Open a second coding session and you might start a second copy of every local MCP server. Open five sessions with the same three servers and you can end up running 15 processes.
 
@@ -66,7 +66,7 @@ For [GitHub](COOKBOOK.md#github), install the official `github-mcp-server` execu
 uv run --locked poolhouse.py examples/github.json
 ```
 
-Replace the client’s old launch command with its HTTP entry below. Merge it into your existing settings and restart the client. For another server, replace `github` in the alias and URL with the registry key, or use the [interactive setup](https://poolhouse.plj.workers.dev/#config).
+Replace the client’s old launch command with its HTTP entry below. Merge it into your existing settings and restart the client. For another server, replace `github` in the alias and URL with the registry key, or use the [interactive setup](https://poolhouse.wtf/#config).
 
 ### [Claude Code](https://code.claude.com/docs/en/mcp) · `.mcp.json`
 

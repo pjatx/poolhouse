@@ -9,7 +9,7 @@ Use these recipes when multiple trusted clients on **one machine** each launch t
 1. Run the [local demo](README.md#quick-start) first. Pick a recipe and review its JSON. Each file runs a command on your machine.
 2. Choose the clients. The recipes include Claude Code, Codex and Hermes. For fewer clients, copy the file to `servers.local.json`, remove the extra names from `clients` and use that filename in the start command.
 3. [Set a separate pass for each client](README.md#client-passes). Give the gateway all the passes for the selected clients. Give each client its own pass. A pass grants access to every tool on the allowed server, using the same upstream account.
-4. Run the chosen command from the repo root. Leave the gateway running. In the [interactive guide](https://poolhouse.plj.workers.dev/#config), pick the same server in step 2. Copy the settings for your client in step 3. Replace its old launch command so it won’t start a second copy.
+4. Run the chosen command from the repo root. Leave the gateway running. In the [interactive guide](https://poolhouse.wtf/#config), pick the same server in step 2. Copy the settings for your client in step 3. Replace its old launch command so it won’t start a second copy.
 
 Run **one gateway at a time**. To share more than one server, merge their top-level JSON entries into a single object in `servers.local.json`. Supply every required environment variable and run `uv run --locked poolhouse.py servers.local.json`. Restart after editing the file.
 
