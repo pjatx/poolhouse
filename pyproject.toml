@@ -1,0 +1,12 @@
+[project]
+name = "poolhouse"
+version = "0.1.0"
+description = "Share local MCP servers across coding sessions."
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "mcp==1.30.0",
+    "mcp-proxy==0.13.0",
+    "uvicorn==0.54.0",
+    "httpx==0.28.1",
+    "anyio==4.15.1",
+]

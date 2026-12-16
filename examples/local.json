@@ -1,0 +1,7 @@
+{
+  "poolside": {
+    "command": "python",
+    "args": ["examples/float.py"],
+    "clients": ["builder", "reviewer"]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "linear": {
+    "command": "npx",
+    "args": ["-y", "@primeradianthq/streamlinear@1.2.1"],
+    "env": ["LINEAR_API_TOKEN"],
+    "clients": ["claude", "codex", "hermes"]
+  }
+}

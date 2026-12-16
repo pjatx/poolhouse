@@ -1,0 +1,776 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Poolhouse · No running duplicate MCP servers.</title>
+    <meta
+      name="description"
+      content="Run one copy of each local MCP server on your Mac and share it across coding sessions, even when you switch clients."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M10 18.5 L24 21.5 L38 16.5 V32 H10 Z' fill='%23fbf3e6' stroke='%231d2a35' stroke-width='2.5' stroke-linejoin='round'/%3E%3Cpath d='M5 15 L24 20 L43 13' fill='none' stroke='%231d2a35' stroke-width='4' stroke-linecap='round'/%3E%3Crect x='14' y='24' width='6' height='8' fill='%23e8613c'/%3E%3Cpath d='M5 39 q4.75 -3.5 9.5 0 t9.5 0 t9.5 0 t9.5 0' fill='none' stroke='%232bb3bd' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
+    <link href="./style.css" rel="stylesheet" />
+    <script defer src="./poolhouse.js"></script>
+    <link rel="canonical" href="https://poolhouse.plj.workers.dev/" />
+    <meta
+      property="og:title"
+      content="Poolhouse · No running duplicate MCP servers."
+    />
+    <meta
+      property="og:description"
+      content="Run one copy of each local MCP server and share it across coding sessions."
+    />
+    <meta
+      property="og:image"
+      content="https://poolhouse.plj.workers.dev/social.png"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://poolhouse.plj.workers.dev/" />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="mark" viewBox="0 0 48 48">
+        <path
+          d="M10 18.5 L24 21.5 L38 16.5 V32 H10 Z"
+          fill="#fffaf1"
+          stroke="#1d2a35"
+          stroke-width="2.5"
+          stroke-linejoin="round"
+        />
+        <rect x="14" y="24" width="6" height="8" fill="#e8613c" />
+        <rect x="24" y="23.5" width="10" height="5" rx=".6" fill="#2bb3bd" />
+        <path
+          d="M5 15 L24 20 L43 13"
+          fill="none"
+          stroke="#1d2a35"
+          stroke-width="4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+        <path
+          d="M5 38.5 q4.75 -3.5 9.5 0 t9.5 0 t9.5 0 t9.5 0"
+          fill="none"
+          stroke="#2bb3bd"
+          stroke-width="3"
+          stroke-linecap="round"
+        />
+        <path
+          d="M10 44 q3.5 -2.6 7 0 t7 0 t7 0 t7 0"
+          fill="none"
+          stroke="#8fdcdc"
+          stroke-width="2.4"
+          stroke-linecap="round"
+        />
+      </symbol>
+    </svg>
+
+    <header class="wrap top" id="top">
+      <a class="brand" href="#top" aria-label="Poolhouse home">
+        <svg aria-hidden="true"><use href="#mark" /></svg>
+        <span class="wm">pool<em>house</em></span>
+      </a>
+      <nav aria-label="Sections">
+        <a href="#access">Access</a><a href="#config">Setup</a
+        ><a class="github" href="https://github.com/pjatx/poolhouse"
+          ><svg
+            width="19"
+            height="19"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path
+              d="M12 1a11 11 0 00-3.48 21.44c.55.1.75-.24.75-.53v-2.1c-3.05.66-3.7-1.3-3.7-1.3-.5-1.27-1.22-1.6-1.22-1.6-1-.69.08-.67.08-.67 1.1.08 1.69 1.14 1.69 1.14.98 1.68 2.57 1.2 3.2.91.1-.71.39-1.2.7-1.48-2.44-.28-5-1.22-5-5.44 0-1.2.42-2.18 1.13-2.95-.12-.28-.5-1.4.1-2.91 0 0 .92-.3 3.03 1.13a10.6 10.6 0 015.52 0c2.1-1.43 3.03-1.13 3.03-1.13.6 1.51.22 2.63.11 2.91.7.77 1.12 1.75 1.12 2.95 0 4.23-2.57 5.16-5.01 5.43.4.34.75 1.01.75 2.04v3.07c0 .29.2.63.76.53A11 11 0 0012 1Z"
+            />
+          </svg>
+          GitHub</a
+        >
+      </nav>
+    </header>
+    <main>
+      <section class="hero wrap" aria-label="Try Poolhouse">
+        <div class="hero-copy">
+          <div class="tag">
+            <svg class="lifebuoy" viewBox="0 0 44 44" aria-hidden="true">
+              <circle
+                cx="22"
+                cy="22"
+                r="18"
+                fill="#fffaf1"
+                stroke="#132e38"
+                stroke-width="2"
+              />
+              <circle
+                cx="22"
+                cy="22"
+                r="13"
+                fill="none"
+                stroke="#de4b24"
+                stroke-dasharray="10.21 10.21"
+                stroke-width="10"
+                transform="rotate(18 22 22)"
+              />
+              <circle
+                cx="22"
+                cy="22"
+                r="8"
+                fill="#97dad7"
+                stroke="#132e38"
+                stroke-width="2"
+              />
+            </svg>
+            Pool rule No. 1
+          </div>
+          <h1>
+            <span>No running</span> <em>duplicate <span>MCP servers.</span></em>
+          </h1>
+          <p class="lede">
+            Each new coding session can start another copy of the same MCP
+            server. Save RAM by letting your agents share one running copy with
+            Poolhouse.
+          </p>
+          <a href="#config" class="action"
+            >Try the local demo
+            <svg
+              viewBox="0 0 20 20"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.9"
+              aria-hidden="true"
+            >
+              <path d="M10 2v15m-7-7 7 7 7-7" /></svg
+          ></a>
+        </div>
+        <figure
+          class="demo"
+          aria-label="Illustrative server count for three local MCP servers used by each session"
+        >
+          <div class="postcard">
+            <svg
+              id="scene"
+              class="mode-shared"
+              viewBox="0 0 1000 680"
+              role="img"
+              aria-labelledby="sceneTitle sceneDesc"
+            >
+              <title id="sceneTitle">
+                Agents sharing one pool of MCP servers
+              </title>
+              <desc id="sceneDesc">
+                In this interactive example, two Claude Code sessions, Codex,
+                Hermes and a background job each use local MCP servers for
+                Linear, Sentry and Google Workspace. Without Poolhouse, each
+                session drops its own copy of every server float into the pool.
+                With Poolhouse, requests go through the poolhouse, and one float
+                per server serves everyone.
+              </desc>
+              <defs>
+                <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#f7cfa8" />
+                  <stop offset=".7" stop-color="#fbe6cf" />
+                  <stop offset="1" stop-color="#fdeedd" />
+                </linearGradient>
+                <linearGradient id="sunG" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#f8bd6e" />
+                  <stop offset="1" stop-color="#ec7446" />
+                </linearGradient>
+                <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#74d8d4" />
+                  <stop offset=".45" stop-color="#36b2c0" />
+                  <stop offset="1" stop-color="#1a86a2" />
+                </linearGradient>
+                <radialGradient id="glow" cx=".5" cy=".62" r=".75">
+                  <stop offset="0" stop-color="#ffe7a8" />
+                  <stop offset="1" stop-color="#f2a04a" />
+                </radialGradient>
+                <mask id="sunMask">
+                  <rect x="700" y="60" width="200" height="200" fill="#fff" />
+                  <rect x="700" y="162" width="200" height="5" fill="#000" />
+                  <rect x="700" y="178" width="200" height="7" fill="#000" />
+                  <rect x="700" y="196" width="200" height="9" fill="#000" />
+                </mask>
+                <clipPath id="poolClip">
+                  <polygon points="512,374 968,374 982,632 444,632" />
+                </clipPath>
+              </defs>
+
+              <!-- sky, sun, hills -->
+              <rect width="1000" height="345" fill="url(#sky)" />
+              <circle
+                cx="800"
+                cy="150"
+                r="70"
+                fill="url(#sunG)"
+                mask="url(#sunMask)"
+              />
+              <path
+                d="M0 262 L70 238 L130 252 L210 206 L300 250 L360 236 L440 262 L520 228 L600 254 L690 214 L780 250 L860 232 L940 256 L1000 240 V345 H0Z"
+                fill="#ebbd9f"
+              />
+              <path
+                d="M0 300 L90 276 L170 292 L260 268 L350 296 L470 272 L560 300 L660 278 L760 298 L880 274 L1000 292 V345 H0Z"
+                fill="#dca386"
+              />
+
+              <g>
+                <text
+                  x="38"
+                  y="66"
+                  transform="rotate(-5 38 66)"
+                  style="
+                    font: italic 500 30px var(--serif);
+                    fill: #e8613c;
+                    paint-order: stroke;
+                    stroke: #fff6ea;
+                    stroke-width: 6;
+                    stroke-linejoin: round;
+                  "
+                >
+                  Greetings from
+                </text>
+                <text
+                  x="44"
+                  y="122"
+                  transform="rotate(-5 44 122)"
+                  style="
+                    font: 700 56px var(--serif);
+                    letter-spacing: -1px;
+                    fill: #137b95;
+                    paint-order: stroke;
+                    stroke: #fff6ea;
+                    stroke-width: 8;
+                    stroke-linejoin: round;
+                  "
+                >
+                  127.0.0.1
+                </text>
+              </g>
+
+              <g
+                transform="translate(353 76)"
+                fill="none"
+                stroke="#4f392f"
+                stroke-width="3.2"
+                stroke-linecap="round"
+              >
+                <path
+                  d="M0 0q10 -4 16 6q5 -11 16 -10M58 -25q8 -2 12 4q5 -6 13 -6M72 8q8 -4 14 5q4 -9 13 -10"
+                />
+              </g>
+              <g id="palmsBack"></g>
+
+              <!-- deck -->
+              <rect y="326" width="1000" height="360" fill="#f2e5cf" />
+              <g stroke="#e4d2b3" stroke-width="1.6">
+                <path
+                  d="M0 362 H1000 M0 412 H1000 M0 474 H1000 M0 546 H1000 M0 626 H1000"
+                />
+              </g>
+
+              <!-- pool -->
+              <polygon
+                points="498,362 982,362 998,646 428,646"
+                fill="#fffaf1"
+                stroke="#1d2a35"
+                stroke-width="2.5"
+                stroke-linejoin="round"
+              />
+              <polygon
+                points="512,374 968,374 982,632 444,632"
+                fill="url(#water)"
+                stroke="#1d2a35"
+                stroke-width="2"
+                stroke-linejoin="round"
+              />
+              <g clip-path="url(#poolClip)">
+                <polygon
+                  points="512,374 968,374 966,388 510,388"
+                  fill="#127e96"
+                  opacity=".45"
+                />
+                <g id="caustics"></g>
+              </g>
+              <g fill="none" stroke-linecap="round">
+                <path
+                  d="M922 380 V350 q0 -14 12 -14 q12 0 12 14"
+                  stroke="#1d2a35"
+                  stroke-width="8"
+                />
+                <path
+                  d="M922 380 V350 q0 -14 12 -14 q12 0 12 14"
+                  stroke="#c9d3d6"
+                  stroke-width="4"
+                />
+                <path
+                  d="M948 380 V350 q0 -14 12 -14 q12 0 12 14"
+                  stroke="#1d2a35"
+                  stroke-width="8"
+                />
+                <path
+                  d="M948 380 V350 q0 -14 12 -14 q12 0 12 14"
+                  stroke="#c9d3d6"
+                  stroke-width="4"
+                />
+                <path
+                  d="M922 396 H948 M922 412 H948"
+                  stroke="#e6fbf8"
+                  stroke-width="3"
+                  opacity=".7"
+                />
+              </g>
+
+              <!-- pipe from poolhouse to pool (the route) -->
+              <g fill="none" stroke-linecap="round">
+                <path
+                  d="M562 316 C 590 318, 594 344, 594 388"
+                  stroke="#1d2a35"
+                  stroke-width="13"
+                />
+                <path
+                  id="pipeLine"
+                  d="M562 316 C 590 318, 594 344, 594 388"
+                  stroke="#9fb0b8"
+                  stroke-width="8"
+                />
+                <path
+                  d="M565 313 C 586 315, 590 336, 591 360"
+                  stroke="#d7e2e6"
+                  stroke-width="2.5"
+                />
+              </g>
+
+              <!-- the poolhouse (gateway) -->
+              <g id="house">
+                <ellipse
+                  cx="440"
+                  cy="333"
+                  rx="170"
+                  ry="8"
+                  fill="#1d2a35"
+                  opacity=".12"
+                />
+                <polygon
+                  points="318,196 440,214 562,190 562,330 318,330"
+                  fill="#fff7ec"
+                  stroke="#1d2a35"
+                  stroke-width="2.5"
+                  stroke-linejoin="round"
+                />
+                <polygon
+                  points="318,196 372,204 372,330 318,330"
+                  fill="#d9c4a4"
+                  stroke="#1d2a35"
+                  stroke-width="2"
+                  stroke-linejoin="round"
+                />
+                <path
+                  d="M318 232 H372 M318 268 H372 M318 302 H372 M340 204 V232 M354 232 V268 M334 268 V302 M352 302 V330"
+                  stroke="#b89f7d"
+                  stroke-width="2"
+                  fill="none"
+                />
+                <rect
+                  x="384"
+                  y="246"
+                  width="44"
+                  height="84"
+                  fill="#e8613c"
+                  stroke="#1d2a35"
+                  stroke-width="2.5"
+                />
+                <circle cx="420" cy="292" r="2.8" fill="#1d2a35" />
+                <g id="doorSign">
+                  <rect
+                    x="388"
+                    y="257"
+                    width="36"
+                    height="15"
+                    rx="2"
+                    fill="#fffaf1"
+                    stroke="#1d2a35"
+                    stroke-width="1.5"
+                  />
+                  <text
+                    id="doorText"
+                    x="406"
+                    y="268.2"
+                    text-anchor="middle"
+                    style="
+                      font: 800 8.5px var(--sans);
+                      letter-spacing: 0.6px;
+                      fill: #1d2a35;
+                    "
+                  >
+                    CLOSED
+                  </text>
+                </g>
+                <rect
+                  x="442"
+                  y="232"
+                  width="108"
+                  height="70"
+                  fill="#1f3646"
+                  stroke="#1d2a35"
+                  stroke-width="2.5"
+                />
+                <rect
+                  id="gwGlow"
+                  x="443.5"
+                  y="233.5"
+                  width="105"
+                  height="67"
+                  fill="url(#glow)"
+                />
+                <rect
+                  x="474"
+                  y="248"
+                  width="44"
+                  height="48"
+                  rx="2"
+                  fill="#26425a"
+                  stroke="#0f1d27"
+                  stroke-width="2"
+                />
+                <path
+                  d="M492 260 H512 M492 272 H512 M492 284 H512"
+                  stroke="#0f1d27"
+                  stroke-width="2.4"
+                />
+                <circle class="led" cx="483" cy="260" r="2.8" />
+                <circle
+                  class="led"
+                  cx="483"
+                  cy="272"
+                  r="2.8"
+                  style="animation-delay: -0.4s"
+                />
+                <circle
+                  class="led"
+                  cx="483"
+                  cy="284"
+                  r="2.8"
+                  style="animation-delay: -0.75s"
+                />
+                <path
+                  d="M450 296 L478 238 M462 296 L490 238"
+                  stroke="#fff"
+                  stroke-width="3"
+                  opacity=".16"
+                />
+                <text
+                  x="496"
+                  y="320"
+                  text-anchor="middle"
+                  style="
+                    font: 700 9.5px var(--sans);
+                    letter-spacing: 2.2px;
+                    fill: #5d6c77;
+                  "
+                >
+                  POOLHOUSE
+                </text>
+                <polygon
+                  points="286,178 440,200 594,170 594,184 440,214 286,192"
+                  fill="#1d2a35"
+                  stroke="#1d2a35"
+                  stroke-width="2"
+                  stroke-linejoin="round"
+                />
+                <polyline
+                  points="286,192 440,214 594,184"
+                  fill="none"
+                  stroke="#e8613c"
+                  stroke-width="3"
+                />
+                <g id="tok" transform="translate(391 230)">
+                  <rect
+                    x="-38"
+                    y="-12"
+                    width="76"
+                    height="24"
+                    rx="12"
+                    fill="#7fcfa4"
+                    stroke="#1d2a35"
+                    stroke-width="2"
+                  />
+                  <text
+                    y="4.6"
+                    text-anchor="middle"
+                    style="font: 800 12.5px var(--sans); fill: #1d2a35"
+                  >
+                    access ✓
+                  </text>
+                </g>
+              </g>
+
+              <g id="awning" transform="translate(441 225)">
+                <path
+                  d="M0 0h111l13 21q-8 13-20 1q-10 12-20 0q-10 12-20 0q-11 13-22 0q-10 13-20 0q-10 12-20 0q-11 12-17-1Z"
+                  fill="#fff7e2"
+                  stroke="#1d2a35"
+                  stroke-width="2.3"
+                />
+                <path
+                  d="M0 1h16L1 22q-8 10-15-1zM31 1h16L42 22q-10 10-19 0zM63 1h16L84 22q-10 10-19 0zM95 1h15L123 21q-8 11-18 1z"
+                  fill="#f0673d"
+                />
+              </g>
+              <g transform="translate(98 292) rotate(-10)">
+                <ellipse
+                  cx="9"
+                  cy="50"
+                  rx="70"
+                  ry="7"
+                  opacity=".14"
+                  fill="#735844"
+                />
+                <path d="M0 50V-35" stroke="#223842" stroke-width="6" />
+                <path
+                  d="M-85 -29Q-50 -69 0 -72Q54 -69 85 -29Q68 -14 52 -29Q34 -12 17 -29Q0 -13-17 -29Q-35 -13 -52 -29Q-70 -13 -85 -29Z"
+                  fill="#fffcf4"
+                  stroke="#1d2a35"
+                  stroke-width="3"
+                />
+                <path
+                  d="M0 -71Q-50 -67 -83 -29Q-71 -17 -53 -29Q-38 -62 0 -71M0 -71Q-20 -50 -17 -29Q0 -15 17 -29Q19 -53 0 -71M0 -71Q38 -62 53 -29Q71 -17 83 -29Q50 -67 0 -71"
+                  fill="#e95429"
+                />
+                <circle r="4" cy="-73" fill="#1d2a35" />
+              </g>
+              <g id="palmsFront"></g>
+              <g id="routes"></g>
+              <g id="ripples"></g>
+              <g id="floats"></g>
+              <g id="agents"></g>
+              <g id="dots"></g>
+            </svg>
+
+            <button
+              id="pause"
+              aria-label="Pause animation"
+              aria-pressed="false"
+            >
+              <svg class="stop" viewBox="0 0 14 14" fill="currentColor">
+                <path d="M2 1h3.5v12H2zm6.5 0H12v12H8.5z" /></svg
+              ><svg class="run" viewBox="0 0 14 14">
+                <path fill="currentColor" d="M2 1l11 6-11 6z" />
+              </svg>
+            </button>
+            <div class="controls">
+              <div
+                class="toggle"
+                role="group"
+                aria-label="Compare how sessions run MCP servers"
+              >
+                <button data-mode="before" aria-pressed="false">
+                  Per session</button
+                ><button data-mode="shared" aria-pressed="true">
+                  <span class="long">With </span>Poolhouse
+                </button>
+              </div>
+              <div
+                class="counter"
+                role="group"
+                aria-label="Number of example sessions"
+              >
+                <button id="minus" aria-label="Remove a session">−</button
+                ><span id="sessions">5 sessions</span
+                ><button id="plus" aria-label="Add a session">+</button>
+              </div>
+            </div>
+          </div>
+          <figcaption id="status" role="status"></figcaption>
+        </figure>
+      </section>
+      <section id="config" aria-labelledby="start-title">
+        <div class="wrap learn">
+          <div class="starthead">
+            <div>
+              <div class="tag">Quick start</div>
+              <h2 id="start-title">Get your <em>feet wet.</em></h2>
+            </div>
+            <p class="intro">
+              Try Poolhouse on your machine with two sample clients. Then bring
+              your own MCP server. We’ll use Linear.
+            </p>
+          </div>
+          <div class="lesson">
+            <div class="steps" role="group" aria-label="Setup walkthrough">
+              <button data-step="0" aria-pressed="true" aria-controls="sample">
+                <span>1</span>Run the demo
+              </button>
+              <button data-step="1" aria-pressed="false" aria-controls="sample">
+                <span>2</span>Share Linear
+              </button>
+              <button data-step="2" aria-pressed="false" aria-controls="sample">
+                <span>3</span>Connect a client
+              </button>
+            </div>
+            <div class="exercise" id="sample">
+              <div class="instructions">
+                <div data-panel="0">
+                  <h3>Two guests. One server.</h3>
+                  <p>
+                    With Git and
+                    <a
+                      href="https://docs.astral.sh/uv/getting-started/installation/"
+                      >uv</a
+                    >
+                    installed, run the demo in your terminal. It starts a tiny
+                    MCP server and asks two clients to check in.
+                  </p>
+                  <p>
+                    Each gets its own name back with the same process ID. No
+                    accounts, API keys or open ports needed.
+                  </p>
+                </div>
+                <div data-panel="1" hidden>
+                  <h3>Bring Linear to the pool.</h3>
+                  <p>
+                    For a local
+                    <a href="https://github.com/prime-radiant-inc/streamlinear"
+                      >Streamlinear</a
+                    >
+                    server, install Node.js and follow the
+                    <a href="https://github.com/pjatx/poolhouse#share-linear"
+                      >setup guide</a
+                    >
+                    to set a read-only Linear token and a separate pass for each
+                    client. Then start Poolhouse in the repo.
+                  </p>
+                  <p>
+                    Already using
+                    <a href="https://linear.app/docs/mcp">Linear’s hosted MCP</a
+                    >? You can skip this. It runs remotely.
+                  </p>
+                </div>
+                <div data-panel="2" hidden>
+                  <h3>Pick a client.</h3>
+                  <div
+                    class="pick"
+                    role="radiogroup"
+                    aria-label="Example client"
+                  >
+                    <label
+                      ><input
+                        name="client"
+                        type="radio"
+                        value="claude"
+                        checked
+                      />Claude Code</label
+                    >
+                    <label
+                      ><input
+                        name="client"
+                        type="radio"
+                        value="codex"
+                      />Codex</label
+                    >
+                    <label
+                      ><input
+                        name="client"
+                        type="radio"
+                        value="hermes"
+                      />Hermes</label
+                    >
+                  </div>
+                  <p>
+                    Replace the local launch command with the shared URL. Ask
+                    each client about the same ticket, using your own issue ID.
+                  </p>
+                  <blockquote>
+                    “Find ENG-123 in Linear. What’s its title and status?”
+                  </blockquote>
+                </div>
+                <button class="action advance" id="next">
+                  Next, share Linear →
+                </button>
+              </div>
+              <div class="example">
+                <div class="bar">
+                  <span id="filename">Terminal · macOS</span
+                  ><button type="button" id="copyBtn">Copy</button>
+                </div>
+                <pre
+                  id="snippet"
+                  tabindex="0"
+                ><code id="code">git clone https://github.com/pjatx/poolhouse.git
+cd poolhouse
+uv run --locked demo.py</code></pre>
+                <p id="tip" class="hint"></p>
+              </div>
+            </div>
+          </div>
+          <p class="reference">
+            Using another client? You’ll need MCP over Streamable HTTP and a
+            bearer token.
+            <a href="https://github.com/pjatx/poolhouse#connect-a-client"
+              >Read the guide ↗</a
+            >
+          </p>
+        </div>
+      </section>
+      <section class="wrap split" id="access">
+        <div>
+          <div class="tag">Pool rule No. 2</div>
+          <h2>
+            Check passes<br />
+            <em>at the gate.</em>
+          </h2>
+          <p>
+            Give each client its own pass. Your reviewer can see Linear and
+            Sentry while your planner gets Linear and Google Workspace. Try
+            switching roles.
+          </p>
+          <p>
+            Each pass grants access to whole servers. Only share a server with
+            agents you trust to use the same account.
+          </p>
+        </div>
+        <div class="rolebox">
+          <div class="modes" role="group" aria-label="Example profiles">
+            <button aria-pressed="true" data-role="reviewer">Reviewer</button
+            ><button aria-pressed="false" data-role="planner">Planner</button
+            ><button aria-pressed="false" data-role="builder">Builder</button>
+          </div>
+          <div id="permissions" aria-live="polite">
+            <div class="tools">
+              <span class="disk purple"></span>Linear<span
+                class="allowed"
+              ></span>
+            </div>
+            <div class="tools">
+              <span class="disk orange"></span>Sentry<span
+                class="allowed"
+              ></span>
+            </div>
+            <div class="tools">
+              <span class="disk green"></span>Google Workspace<span
+                class="allowed"
+              ></span>
+            </div>
+            <p id="job"></p>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap bottom">
+      <a class="brand" href="#top" aria-label="Back to top">
+        <svg aria-hidden="true"><use href="#mark" /></svg>
+        <span class="wm">pool<em>house</em></span>
+      </a>
+      <div class="sources">
+        <a href="https://github.com/pjatx/poolhouse">GitHub ↗</a
+        ><a href="https://github.com/pjatx/poolhouse#quick-start"
+          >Quick start ↗</a
+        ><a href="https://github.com/pjatx/poolhouse/issues"
+          >Report an issue ↗</a
+        >
+      </div>
+    </footer>
+  </body>
+</html>
