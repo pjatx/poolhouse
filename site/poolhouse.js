@@ -31,9 +31,9 @@
     hole: "#2aa2b4",
   };
   var SERVERS = [
-    { name: "Linear", kind: "ring", x: 605, y: 471 },
+    { name: "GitHub", kind: "ring", x: 605, y: 471 },
     { name: "Sentry", kind: "buoy", x: 762, y: 574 },
-    { name: "Google Workspace", kind: "lilo", x: 832, y: 448 },
+    { name: "Context7", kind: "lilo", x: 832, y: 448 },
   ];
   var AGENTS = [
     { name: "Claude Code 1", y: 398, color: C.coral },
@@ -896,15 +896,15 @@
   const access = {
     reviewer: [
       [1, 1, 0],
-      "Check the ticket against the error report. Workspace stays private.",
+      "Compare a pull request with the error reported in Sentry.",
     ],
     planner: [
       [1, 0, 1],
-      "Turn the planning doc into tickets. No access to error reports.",
+      "Check a GitHub issue against the latest library docs.",
     ],
     builder: [
       [1, 1, 1],
-      "Read the spec, investigate the error and update the ticket.",
+      "Trace an error from Sentry to the code and check the API docs.",
     ],
   };
   const modes = [...document.querySelectorAll("[data-role]")];
@@ -928,41 +928,85 @@
   const byId = (id) => document.getElementById(id);
   const advance = byId("next"),
     copyBtn = byId("copyBtn");
-  const url = "http://127.0.0.1:18790/servers/linear/mcp";
-  const snippets = {
-    claude: [
-      ".mcp.json",
-      JSON.stringify(
-        {
-          mcpServers: {
-            linear: {
-              type: "http",
-              url,
-              headers: { Authorization: "Bearer ${POOLHOUSE_CLAUDE}" },
-            },
-          },
-        },
-        null,
-        2,
-      ),
+  const server = byId("server");
+  const recipes = {
+    github: [
+      "GitHub",
+      "Share the official GitHub server in read-only mode. Two agents can review the same pull request without launching separate copies.",
+      "“List the open pull requests in my repository and summarize the newest one.”",
     ],
-    codex: [
-      "~/.codex/config.toml",
-      '[mcp_servers.linear]\nurl = "' +
-        url +
-        '"\nbearer_token_env_var = "POOLHOUSE_CODEX"',
+    context7: [
+      "Context7",
+      "Give your agents current library docs. The local Context7 server runs with Node.js and supports public lookups without an API key.",
+      "“Use Context7 to look up how to define a route in FastAPI.”",
     ],
-    hermes: [
-      "~/.hermes/config.yaml",
-      'mcp_servers:\n  linear:\n    url: "' +
-        url +
-        '"\n    headers:\n      Authorization: "Bearer ${POOLHOUSE_HERMES}"',
+    sentry: [
+      "Sentry",
+      "Use the Sentry CLI to share one signed-in account. Choose a project that all your agents should be able to access.",
+      "“Which unresolved issue in my Sentry project has the most events?”",
+    ],
+    linear: [
+      "Streamlinear",
+      "This recipe shares a local Streamlinear process. Already using Linear’s hosted MCP? Keep that connection direct.",
+      "“Find ENG-123 in Linear. What’s its title and status?”",
+    ],
+    custom: [
+      "custom server",
+      "Start with the included Python check-in server. Swap its command for your own stateless stdio server when you’re ready.",
+      "“Call check_in with guest set to Sam. What process ID replied?”",
     ],
   };
+  function clientSnippets(key) {
+    const url = "http://127.0.0.1:18790/servers/" + key + "/mcp";
+    return {
+      claude: [
+        ".mcp.json",
+        JSON.stringify(
+          {
+            mcpServers: {
+              [key]: {
+                type: "http",
+                url,
+                headers: { Authorization: "Bearer ${POOLHOUSE_CLAUDE}" },
+              },
+            },
+          },
+          null,
+          2,
+        ),
+      ],
+      codex: [
+        "~/.codex/config.toml",
+        "[mcp_servers." +
+          key +
+          ']\nurl = "' +
+          url +
+          '"\nbearer_token_env_var = "POOLHOUSE_CODEX"',
+      ],
+      hermes: [
+        "~/.hermes/config.yaml",
+        "mcp_servers:\n  " +
+          key +
+          ':\n    url: "' +
+          url +
+          '"\n    headers:\n      Authorization: "Bearer ${POOLHOUSE_HERMES}"',
+      ],
+    };
+  }
   let current = 0,
     timer;
   function showStep(i) {
     current = i;
+    const key = server.value;
+    const snippets = clientSnippets(key);
+    const [name, blurb, prompt] = recipes[key];
+    byId("serverChoice").hidden = i === 0;
+    byId("recipeBlurb").textContent = blurb;
+    byId("prompt").textContent = prompt;
+    byId("recipeLink").textContent = name + " recipe";
+    byId("recipeLink").href =
+      "https://github.com/pjatx/poolhouse/blob/main/COOKBOOK.md#" + key;
+
     const client = choices.find((c) => c.checked).value;
     const samples = [
       [
@@ -972,7 +1016,7 @@
       ],
       [
         "Terminal · poolhouse",
-        "uv run --locked poolhouse.py examples/linear.json",
+        "uv run --locked poolhouse.py examples/" + key + ".json",
         "Leave this terminal open. Press Ctrl-C when you’re done.",
       ],
       [
@@ -987,7 +1031,7 @@
       .querySelectorAll("[data-panel]")
       .forEach((p, k) => (p.hidden = k !== i));
     advance.textContent = [
-      "Next, share Linear →",
+      "Next, pick a server →",
       "Next, connect a client →",
       "← Back to the demo",
     ][i];
@@ -1005,6 +1049,7 @@
     document.querySelector(".steps").scrollIntoView({ block: "nearest" });
   };
   choices.forEach((c) => (c.onchange = () => showStep(2)));
+  server.onchange = () => showStep(current);
   showStep(0);
   copyBtn.onclick = async () => {
     let ok = false;

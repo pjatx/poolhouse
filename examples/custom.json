@@ -1,0 +1,7 @@
+{
+  "custom": {
+    "command": "python",
+    "args": ["examples/float.py"],
+    "clients": ["claude", "codex", "hermes"]
+  }
+}

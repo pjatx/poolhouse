@@ -2,7 +2,7 @@
 
 [![Pool rule No. 1. No running duplicate MCP servers. Five coding sessions share three servers through Poolhouse.](site/social.png)](https://poolhouse.plj.workers.dev/)
 
-[Try the interactive pool](https://poolhouse.plj.workers.dev/) · [Quick start](#quick-start) · [Share Linear](#share-linear) · [Connect a client](#connect-a-client)
+[Try the interactive pool](https://poolhouse.plj.workers.dev/) · [Quick start](#quick-start) · [Server cookbook](COOKBOOK.md) · [Connect a client](#connect-a-client)
 
 Open a second coding session and you might start a second copy of every local MCP server. Open five sessions with the same three servers and you can end up running 15 processes.
 
@@ -36,40 +36,46 @@ A pass is a client-specific bearer token. Each server lists the clients allowed 
 
 Use Poolhouse on a single machine you control, with trusted local processes. Keep it bound to loopback. Give different accounts separate entries. Keep stateful browser sessions and tools that rely on a private working directory separate. If you already use a hosted MCP service, there’s no local process to pool.
 
-## Share Linear
+## Pick a server
 
-This example uses the third-party [Streamlinear](https://github.com/prime-radiant-inc/streamlinear) stdio server. If you use [Linear’s hosted MCP](https://linear.app/docs/mcp), keep your existing connection.
+| Share one local process | What to try |
+| --- | --- |
+| [GitHub](COOKBOOK.md#github) | Review a pull request with the official server in read-only mode. |
+| [Context7](COOKBOOK.md#context7) | Look up public library docs without an API key. |
+| [Sentry](COOKBOOK.md#sentry) | Investigate one project’s errors using the Sentry CLI. |
+| [Streamlinear](COOKBOOK.md#linear) | Share a local Linear integration. Keep hosted Linear connections direct. |
+| [Your own server](COOKBOOK.md#custom) | Start with the included check-in tool and swap in your command. |
 
-1. Install [Node.js](https://nodejs.org/) with `npx`. Review [examples/linear.json](examples/linear.json) before running it. The first start downloads the pinned package.
-2. Create a [Linear API key](https://linear.app/docs/api-and-webhooks) with read-only access. Have your secret manager supply it to the gateway as `LINEAR_API_TOKEN`.
-3. Generate a distinct random pass for each client. For each pass, run `openssl rand -hex 32` in a private terminal and save the result in your secret manager. Keep the values out of source control and chat.
-4. Give the gateway process all the variables below. Give each client process only its matching pass. To use fewer clients, copy the example to `linear.local.json`, remove the extra names from `clients` and run the gateway with that file instead.
+## Client passes
+
+Give every client a different random pass. Use your secret manager to generate a 32-byte value in lowercase hex for each one. Keep these values outside the repo. The gateway needs each pass listed by the registry. Each client needs just its own.
 
 | Environment variable | Used by |
 | --- | --- |
-| `LINEAR_API_TOKEN` | Gateway and its Streamlinear child |
 | `POOLHOUSE_CLAUDE` | Gateway and Claude Code |
 | `POOLHOUSE_CODEX` | Gateway and Codex |
 | `POOLHOUSE_HERMES` | Gateway and Hermes |
 
-From the repo root, start the gateway and leave it running.
-
-```sh
-uv run --locked poolhouse.py examples/linear.json
-```
+To use fewer clients, copy the registry to `servers.local.json` and remove the unused names from `clients`. Start the gateway with the edited file.
 
 ## Connect a client
 
-Replace the client’s previous local launch command for Linear with the HTTP entry. Merge the entry into your existing settings. Keeping both registrations can start an extra copy. Restart the client after setting its environment variable.
+For [GitHub](COOKBOOK.md#github), install the official `github-mcp-server` executable, set the client passes and supply `GITHUB_PERSONAL_ACCESS_TOKEN` to the gateway. Start it from the repo root.
+
+```sh
+uv run --locked poolhouse.py examples/github.json
+```
+
+Replace the client’s old launch command with its HTTP entry below. Merge it into your existing settings and restart the client. For another server, replace `github` in the alias and URL with the registry key, or use the [interactive setup](https://poolhouse.plj.workers.dev/#config).
 
 ### [Claude Code](https://code.claude.com/docs/en/mcp) · `.mcp.json`
 
 ```json
 {
   "mcpServers": {
-    "linear": {
+    "github": {
       "type": "http",
-      "url": "http://127.0.0.1:18790/servers/linear/mcp",
+      "url": "http://127.0.0.1:18790/servers/github/mcp",
       "headers": { "Authorization": "Bearer ${POOLHOUSE_CLAUDE}" }
     }
   }
@@ -79,8 +85,8 @@ Replace the client’s previous local launch command for Linear with the HTTP en
 ### [Codex](https://developers.openai.com/codex/mcp/) · `~/.codex/config.toml`
 
 ```toml
-[mcp_servers.linear]
-url = "http://127.0.0.1:18790/servers/linear/mcp"
+[mcp_servers.github]
+url = "http://127.0.0.1:18790/servers/github/mcp"
 bearer_token_env_var = "POOLHOUSE_CODEX"
 ```
 
@@ -88,8 +94,8 @@ bearer_token_env_var = "POOLHOUSE_CODEX"
 
 ```yaml
 mcp_servers:
-  linear:
-    url: "http://127.0.0.1:18790/servers/linear/mcp"
+  github:
+    url: "http://127.0.0.1:18790/servers/github/mcp"
     headers:
       Authorization: "Bearer ${POOLHOUSE_HERMES}"
 ```
@@ -98,11 +104,11 @@ mcp_servers:
 
 Use the same URL with Streamable HTTP and an Authorization bearer header. Add a lowercase name such as `reviewer` to the server's `clients` list. Supply `POOLHOUSE_REVIEWER` to the gateway and the matching client. Restart the gateway. Use clients that support stateless POST requests with JSON replies.
 
-Ask two clients to find the title and status of a ticket you can read. They should agree. Stop the gateway with Ctrl-C. To switch back, restore the previous MCP registration.
+Ask two clients to find the title of the same pull request. They should agree. Stop the gateway with Ctrl-C. To switch back, restore the previous MCP registration.
 
 ## Bring another server
 
-Copy [examples/local.json](examples/local.json) to `servers.local.json`. Each top-level key becomes a route at `/servers/<name>/mcp`. Set `command`, optional `args`, optional `env` (environment variable names) and `clients`. Run `uv run --locked poolhouse.py servers.local.json`. Only run registries you trust. The commands run as your user.
+Copy [examples/custom.json](examples/custom.json) to `servers.local.json`. Each top-level key becomes a route at `/servers/<name>/mcp`. Set `command`, optional `args`, optional `env` (environment variable names) and `clients`. Run `uv run --locked poolhouse.py servers.local.json`. Only run registries you trust. The commands run as your user.
 
 The [gateway](poolhouse.py) keeps one stdio session per entry using the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) and [mcp-proxy](https://github.com/sparfenyuk/mcp-proxy). This first version runs in the foreground. Restart it after a config change or a child failure. It has no service installer, automatic recovery, tool-level permissions or per-client account isolation. Sharing a process alone doesn’t reduce the tool descriptions in an agent’s context.
 

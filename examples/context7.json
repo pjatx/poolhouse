@@ -1,0 +1,7 @@
+{
+  "context7": {
+    "command": "npx",
+    "args": ["-y", "@upstash/context7-mcp@4.9.13"],
+    "clients": ["claude", "codex", "hermes"]
+  }
+}

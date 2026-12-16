@@ -1751,3 +1751,35 @@ h1 em {
     font-size: 9.6vw;
   }
 }
+.server-choice:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px clamp(24px, 3.4vw, 46px);
+  border-bottom: 1px solid var(--grout);
+  gap: 12px;
+}
+.server-choice label {
+  font-weight: 600;
+}
+.server-choice select {
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--deep);
+  padding: 10px 14px;
+  border-radius: 10px;
+  max-width: 100%;
+  cursor: pointer;
+}
+@media (max-width: 560px) {
+  .server-choice:not([hidden]) {
+    align-items: stretch;
+    flex-direction: column;
+    padding: 16px;
+    gap: 6px;
+  }
+  .server-choice label {
+    font-size: 14px;
+  }
+}

@@ -163,10 +163,10 @@
               <desc id="sceneDesc">
                 In this interactive example, two Claude Code sessions, Codex,
                 Hermes and a background job each use local MCP servers for
-                Linear, Sentry and Google Workspace. Without Poolhouse, each
-                session drops its own copy of every server float into the pool.
-                With Poolhouse, requests go through the poolhouse, and one float
-                per server serves everyone.
+                GitHub, Sentry and Context7. Without Poolhouse, each session
+                drops its own copy of every server float into the pool. With
+                Poolhouse, requests go through the poolhouse, and one float per
+                server serves everyone.
               </desc>
               <defs>
                 <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
@@ -594,8 +594,8 @@
               <h2 id="start-title">Get your <em>feet wet.</em></h2>
             </div>
             <p class="intro">
-              Try Poolhouse on your machine with two sample clients. Then bring
-              your own MCP server. We’ll use Linear.
+              See two agents share one server. Then try GitHub, or start with
+              Context7 for public docs without an API key.
             </p>
           </div>
           <div class="lesson">
@@ -604,11 +604,21 @@
                 <span>1</span>Run the demo
               </button>
               <button data-step="1" aria-pressed="false" aria-controls="sample">
-                <span>2</span>Share Linear
+                <span>2</span>Pick a server
               </button>
               <button data-step="2" aria-pressed="false" aria-controls="sample">
                 <span>3</span>Connect a client
               </button>
+            </div>
+            <div class="server-choice" id="serverChoice" hidden>
+              <label for="server">Local MCP server</label>
+              <select id="server">
+                <option value="github">GitHub</option>
+                <option value="context7">Context7</option>
+                <option value="sentry">Sentry</option>
+                <option value="linear">Linear via Streamlinear</option>
+                <option value="custom">Your own server</option>
+              </select>
             </div>
             <div class="exercise" id="sample">
               <div class="instructions">
@@ -629,23 +639,17 @@
                   </p>
                 </div>
                 <div data-panel="1" hidden>
-                  <h3>Bring Linear to the pool.</h3>
+                  <h3>Who’s in the pool?</h3>
+                  <p id="recipeBlurb"></p>
                   <p>
-                    For a local
-                    <a href="https://github.com/prime-radiant-inc/streamlinear"
-                      >Streamlinear</a
+                    Follow the
+                    <a
+                      id="recipeLink"
+                      href="https://github.com/pjatx/poolhouse/blob/main/COOKBOOK.md#github"
+                      >GitHub recipe</a
                     >
-                    server, install Node.js and follow the
-                    <a href="https://github.com/pjatx/poolhouse#share-linear"
-                      >setup guide</a
-                    >
-                    to set a read-only Linear token and a separate pass for each
-                    client. Then start Poolhouse in the repo.
-                  </p>
-                  <p>
-                    Already using
-                    <a href="https://linear.app/docs/mcp">Linear’s hosted MCP</a
-                    >? You can skip this. It runs remotely.
+                    to set up the server and client passes. Run the command from
+                    the repo root.
                   </p>
                 </div>
                 <div data-panel="2" hidden>
@@ -679,15 +683,15 @@
                     >
                   </div>
                   <p>
-                    Replace the local launch command with the shared URL. Ask
-                    each client about the same ticket, using your own issue ID.
+                    Replace the local launch command with this HTTP entry.
+                    Restart your client, then try a read.
                   </p>
-                  <blockquote>
-                    “Find ENG-123 in Linear. What’s its title and status?”
+                  <blockquote id="prompt">
+                    “Show me the latest open issue in a repository I follow.”
                   </blockquote>
                 </div>
                 <button class="action advance" id="next">
-                  Next, share Linear →
+                  Next, pick a server →
                 </button>
               </div>
               <div class="example">
@@ -706,10 +710,10 @@ uv run --locked demo.py</code></pre>
             </div>
           </div>
           <p class="reference">
-            Using another client? You’ll need MCP over Streamable HTTP and a
-            bearer token.
-            <a href="https://github.com/pjatx/poolhouse#connect-a-client"
-              >Read the guide ↗</a
+            Share local servers that can handle several clients. Keep hosted MCP
+            connections direct and stateful browsers in their own lane.
+            <a href="https://github.com/pjatx/poolhouse/blob/main/COOKBOOK.md"
+              >Open the cookbook ↗</a
             >
           </p>
         </div>
@@ -722,9 +726,9 @@ uv run --locked demo.py</code></pre>
             <em>at the gate.</em>
           </h2>
           <p>
-            Give each client its own pass. Your reviewer can see Linear and
-            Sentry while your planner gets Linear and Google Workspace. Try
-            switching roles.
+            Give your reviewer GitHub and Sentry. Let your planner read issues
+            and look up docs in Context7. Switch roles to see how access
+            changes.
           </p>
           <p>
             Each pass grants access to whole servers. Only share a server with
@@ -739,7 +743,7 @@ uv run --locked demo.py</code></pre>
           </div>
           <div id="permissions" aria-live="polite">
             <div class="tools">
-              <span class="disk purple"></span>Linear<span
+              <span class="disk purple"></span>GitHub<span
                 class="allowed"
               ></span>
             </div>
@@ -749,7 +753,7 @@ uv run --locked demo.py</code></pre>
               ></span>
             </div>
             <div class="tools">
-              <span class="disk green"></span>Google Workspace<span
+              <span class="disk green"></span>Context7<span
                 class="allowed"
               ></span>
             </div>

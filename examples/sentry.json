@@ -1,0 +1,7 @@
+{
+  "sentry": {
+    "command": "sentry",
+    "args": ["mcp"],
+    "clients": ["claude", "codex", "hermes"]
+  }
+}
