@@ -18,6 +18,8 @@ import httpx
 ROOT = Path(__file__).resolve().parent
 LABEL = "wtf.poolhouse.gateway"
 COMMANDS = (
+    "init",
+    "config",
     "add",
     "remove",
     "list",
@@ -56,33 +58,41 @@ def write_private(path, data):
             Path(tmp.name).unlink(missing_ok=True)
 
 
-def edit(path, args, validate):
+def save_changes(path, incoming, remove, validate):
     import fcntl
 
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         entries = load(path) if path.exists() else {}
-        if args.action == "add":
-            incoming = load(args.file)
+        if incoming:
             validate(incoming)
-            if args.client:
-                for entry in incoming.values():
-                    entry["clients"] = list(dict.fromkeys(args.client))
             if entries.keys() & incoming.keys():
                 raise ValueError(
                     "Name already in use. Choose a new name or remove the old entry first."
                 )
             entries.update(incoming)
-            names = ", ".join(incoming)
         else:
-            if args.name not in entries:
+            if remove not in entries:
                 raise ValueError("Unknown server. See ./poolhouse list.")
-            del entries[args.name]
-            names = args.name
+            del entries[remove]
         if entries:
             validate(entries)
         write_private(path, (json.dumps(entries, indent=2) + "\n").encode())
+
+
+def edit(path, args, validate):
+    if args.action == "add":
+        incoming = load(args.file)
+        validate(incoming)
+        if args.client:
+            for entry in incoming.values():
+                entry["clients"] = list(dict.fromkeys(args.client))
+        save_changes(path, incoming, None, validate)
+        names = ", ".join(incoming)
+    else:
+        save_changes(path, None, args.name, validate)
+        names = args.name
     print(f"Saved {path} ({names}). Restart the gateway to apply the change.")
     if args.action == "remove":
         print(
@@ -230,6 +240,16 @@ def main(validate, serve, authority):
         prog="poolhouse", description="Manage local MCP servers"
     )
     subs = parser.add_subparsers(dest="action", required=True)
+    init = subs.add_parser("init", help="Choose local servers and preview client setup")
+    init.add_argument(
+        "--source",
+        action="append",
+        metavar="CLIENT=FILE",
+        help="Read only the specified JSON, TOML or YAML client files. Repeatable.",
+    )
+    config = subs.add_parser("config", help="Print HTTP configuration for a client")
+    config.add_argument("client")
+    config.add_argument("--format", choices=("json", "toml", "yaml"))
     add = subs.add_parser("add", help="Import one or more servers from a JSON file")
     add.add_argument("file", type=Path)
     add.add_argument(
@@ -274,7 +294,18 @@ def main(validate, serve, authority):
         entries = load(path) if path.exists() or path != registry else {}
         if entries:
             validate(entries)
-        if args.action == "list":
+        if args.action in ("init", "config"):
+            import onboarding
+
+            if args.action == "init":
+                changes = onboarding.choose(args.source, entries, validate, authority)
+                if changes:
+                    save_changes(registry, changes, None, validate)
+                    print(f"Saved {registry}. Client files are unchanged.")
+                    onboarding.instructions(changes)
+            else:
+                print(onboarding.render(entries, args.client, authority, args.format))
+        elif args.action == "list":
             print(path)
             for name, entry in entries.items():
                 print(

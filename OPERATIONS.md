@@ -4,6 +4,29 @@ Run one gateway on the computer where your MCP clients run. An editor, a termina
 
 The commands below run from a stable checkout of this repo with [uv](https://docs.astral.sh/uv/getting-started/installation/) installed. On macOS you can leave Poolhouse running after you close the terminal. For a one-off session, use the foreground command.
 
+## Guided setup
+
+Run `./poolhouse init`. Pick server numbers separated by spaces. For each one, accept the detected clients or enter your own list, such as `editor terminal`. Clients on a shared server use the same upstream account. Review the launch commands and HTTP snippets. Press Enter at the final prompt to cancel, or type `y` to add the selections to `~/.config/poolhouse/servers.json`.
+
+By default the wizard checks only the top-level MCP entries in `~/.claude.json`, `~/.codex/config.toml` and `~/.hermes/config.yaml`. It respects `CODEX_HOME` and `HERMES_HOME`. It doesn't scan projects. To read **only** specific files, pass one or more sources.
+
+```sh
+./poolhouse init --source editor=/path/to/.mcp.json --source terminal=/path/to/config.toml
+```
+
+- Files can use JSON, TOML or YAML with a top-level `mcpServers` or `mcp_servers` map. The wizard groups identical launches under the same server name. Choose one when commands differ, or use separate named recipes for different accounts.
+- Discovery supports simple executable names or absolute paths, single-package npx and uvx launches, and common GitHub and Sentry commands. It skips saved names, hosted connections, disabled servers, literal environment values and unsupported options. Use [a reviewed recipe](COOKBOOK.md) for custom arguments and wrappers.
+- The wizard never launches commands or changes your clients. If you have no local servers yet, choose the **custom** bundled example to try the check-in tool.
+
+Next, supply [client passes](README.md#client-passes) and any required upstream environment variables. [Start the gateway](#in-the-foreground) or use `./poolhouse restart` for an installed service. Check `./poolhouse status` before replacing local entries. To print all saved routes for a client, run one of these commands with a name you selected.
+
+```sh
+./poolhouse config editor
+./poolhouse config terminal --format toml
+```
+
+The defaults are TOML for `codex`, YAML for `hermes` and JSON for other names. These are [client-specific templates](README.md#connect-a-client). Check that your client supports the header and environment variable syntax. Merge just the relevant entries, keep a backup of your original launch settings and reconnect. Try a read from each client.
+
 ## Start with one server
 
 ```sh
@@ -42,7 +65,7 @@ chmod 600 ~/.config/poolhouse/service.env
 
 Installation creates `~/Library/LaunchAgents/wtf.poolhouse.gateway.plist` and starts the service in your macOS GUI login. The plist records the checkout path, startup command and executable search path. It contains no generated passes. Keep the checkout in place. To move it or change how the environment loads, uninstall from the old location first, then reinstall.
 
-The service starts **after you log in** following a reboot. A Mac waiting at the login screen has no active user LaunchAgent. For a headless machine, account for that before relying on scheduled jobs. Automatic login is outside Poolhouse’s control.
+Apple’s [launchd](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html) supervises the gateway. Poolhouse supervises each MCP server separately. The service starts **after you log in** following a reboot. A Mac waiting at the login screen has no active user LaunchAgent. For a headless machine, account for that before relying on scheduled jobs. Automatic login is outside Poolhouse’s control.
 
 ### Connect and check
 

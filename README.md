@@ -30,6 +30,12 @@ reviewer  →  MCP server PID 12345
 Two clients. One MCP server. Separate replies.
 ```
 
+## Share your own servers
+
+Run `./poolhouse init` to choose from detected local MCP servers or a bundled example. Select which clients can use each server. Review the commands and HTTP settings before saving. The wizard only writes to the Poolhouse registry.
+
+Set up [client passes](#client-passes), start the gateway and replace the selected launch entries in your clients. Run `./poolhouse config editor` to print the settings again, using your own client name. [See supported formats and setup steps](OPERATIONS.md#guided-setup).
+
 ## Keep it running
 
 Poolhouse runs on the machine where your agents run. Use the foreground command for a quick trial, or install the macOS login service for daily use. If one server crashes, Poolhouse retries that server while the others keep running.
