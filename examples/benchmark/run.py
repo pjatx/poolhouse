@@ -29,7 +29,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
-from fixture import guard, reply
+from fixture import guard, process_start, reply
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -44,7 +44,6 @@ HEALTH_INTERVAL = 0.02
 GATEWAY_STOP = 10
 SETTLE = 10
 PS = ["-ww", "-A", "-o", "pid=,ppid=,rss=,stat=,lstart=,args="]
-GUARD_SKEW = 60
 METRICS = ("peak_rss_mib", "processes", "cold_median_s", "warm_median_s")
 MODES = ("direct", "pooled")
 
@@ -112,38 +111,31 @@ def parse(text):
     return rows
 
 
-def started_at(start):
-    try:
-        return time.mktime(time.strptime(start, "%a %b %d %H:%M:%S %Y"))
-    except ValueError:
-        return None
+def guard_identities(guards):
+    """Exact (pid, start) identities that guard lines recorded at startup."""
+    return {
+        (line["pid"], line["start"])
+        for line in guards
+        if isinstance(line.get("pid"), int) and isinstance(line.get("start"), str)
+    }
 
 
-def launched(start, guard_line):
-    """True when a ps start time fits a guard line written at process startup."""
-    at, began = guard_line.get("at"), started_at(start)
-    return at is not None and began is not None and at - GUARD_SKEW <= began <= at + 1
-
-
-def owned(rows, marker, known=(), guards=()):
+def owned(rows, marker, known=()):
     """Map (pid, start) to RSS KiB for every process the trial owns.
 
-    Roots are marker rows, registered identities still alive with the same
-    start time, and guard-log launches whose start time fits. Descendants of
-    any root are owned too, and the caller registers them.
+    Roots are marker rows and registered identities still alive with the same
+    start time. Descendants of any root are owned too, and the caller
+    registers them.
     """
     children = {}
     by_pid = {}
     for row in rows:
         children.setdefault(row[1], []).append(row[0])
         by_pid[row[0]] = row
-    launches = {line["pid"]: line for line in guards if "pid" in line}
     stack = [
         pid
         for pid, _, _, start, args in rows
-        if marker in args
-        or (pid, start) in known
-        or (pid in launches and launched(start, launches[pid]))
+        if marker in args or (pid, start) in known
     ]
     found = {}
     while stack:
@@ -168,10 +160,7 @@ def ps(*args):
 
 def start_time(pid):
     """The process start time for pid, or None if it is not running."""
-    try:
-        return " ".join(ps("-o", "lstart=", "-p", str(pid)).split()) or None
-    except (OSError, subprocess.SubprocessError):
-        return None
+    return process_start(pid)
 
 
 def tolerant_guard(log):
@@ -196,9 +185,17 @@ class Ownership:
 
     def update(self, rows, guards=()):
         with self.lock:
-            found = owned(rows, self.marker, self.known, guards)
+            self.known.update(guard_identities(guards))
+            found = owned(rows, self.marker, self.known)
             self.known.update(found)
         return found
+
+    def adopt(self):
+        """Register every launch or restart the guard log records, exactly."""
+        identities = guard_identities(tolerant_guard(self.log))
+        with self.lock:
+            self.known.update(identities)
+        return identities
 
     def scan(self):
         return self.update(parse(ps(*PS)), tolerant_guard(self.log))
@@ -211,6 +208,7 @@ class Ownership:
 
     def alive(self):
         """Fallback when a full scan fails: registered identities still alive."""
+        self.adopt()
         with self.lock:
             known = list(self.known)
         return {ident: 0 for ident in known if start_time(ident[0]) == ident[1]}

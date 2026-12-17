@@ -124,15 +124,38 @@ class TestProcesses(unittest.TestCase):
         self.assertIn((302, T), ownership.known)
         self.assertNotIn((302, "Thu Dec 17 12:05:00 2026"), ownership.known)
 
-    def test_guard_log_registers_launch_between_scans(self):
+    def test_guard_log_registers_exact_identity_between_scans(self):
         row = bench.parse(f"  800     1   5000 S {T}     /venv/bin/python fixture.py\n")
-        at = bench.started_at(T) + 0.5
         ownership = bench.Ownership(MARKER)
-        line = {"installed": "fixture", "pid": 800, "at": at}
-        self.assertEqual(pids(ownership.update(row, [line])), [800])
+        line = {"installed": "fixture", "pid": 800, "start": T}
+        # The launch exited before any scan saw it; it is still registered.
+        self.assertEqual(ownership.update([], [line]), {})
+        self.assertIn((800, T), ownership.known)
         self.assertEqual(pids(ownership.update(row)), [800])
-        stale = {"installed": "fixture", "pid": 800, "at": at + 3600}
-        self.assertEqual(bench.Ownership(MARKER).update(row, [stale]), {})
+        # A line without an exact start never claims a process.
+        timed = {"installed": "fixture", "pid": 800, "at": 0.0}
+        self.assertEqual(bench.Ownership(MARKER).update(row, [timed]), {})
+
+    def test_stale_guard_line_never_reclaims_a_reused_pid(self):
+        old, new = "Thu Dec 17 12:00:00 2026", "Thu Dec 17 12:00:01 2026"
+        replacement = f"  4242     1   8192 S {new}     sleep 30\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "guard.log"
+            line = {"installed": "fixture", "pid": 4242, "start": old}
+            log.write_text(json.dumps(line) + "\n")
+            ownership = bench.Ownership(MARKER, log)
+            first = f"  4242     1   8192 S {old}     fixture.py --trial {MARKER}\n"
+            self.assertEqual(pids(ownership.update(bench.parse(first))), [4242])
+            with (
+                patch.object(bench, "ps", return_value=replacement),
+                patch.object(bench, "start_time", return_value=new),
+                patch.object(bench.os, "kill") as kill,
+            ):
+                self.assertEqual(ownership.scan(), {})
+                self.assertNotIn((4242, new), ownership.known)
+                self.assertEqual(bench.terminate(ownership), [])
+                self.assertEqual(ownership.alive(), {})
+            kill.assert_not_called()
 
     def test_direct_fixture_launch_is_registered_from_guard_log(self):
         async def probe(log):
@@ -143,14 +166,18 @@ class TestProcesses(unittest.TestCase):
             with open(os.devnull, "w") as errors:
                 async with bench.direct_sessions(args, errors)("client01") as client:
                     await client.initialize()
-                    pid = json.loads(log.read_text().splitlines()[0])["pid"]
-                    found = ownership.scan()
-            return pid, found, ownership.known
+                    row = json.loads(log.read_text().splitlines()[0])
+                    live = bench.start_time(row["pid"])
+                    # No process scan: the guard line alone registers it.
+                    ownership.adopt()
+            return row, live, ownership.known
 
         with tempfile.TemporaryDirectory() as tmp:
-            pid, found, known = asyncio.run(probe(Path(tmp) / "guard.log"))
-        self.assertIn(pid, pids(found))
-        self.assertIn(pid, pids(known))
+            row, live, known = asyncio.run(probe(Path(tmp) / "guard.log"))
+        self.assertEqual(row["installed"], "fixture")
+        self.assertIsNotNone(row["start"])
+        self.assertEqual(row["start"], live)
+        self.assertEqual(known, {(row["pid"], row["start"])})
 
     def test_terminate_never_signals_a_reused_pid(self):
         child = subprocess.Popen(["sleep", "30"])

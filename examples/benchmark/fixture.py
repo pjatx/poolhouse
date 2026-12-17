@@ -6,8 +6,8 @@ import ipaddress
 import json
 import os
 import socket
+import subprocess
 import sys
-import time
 
 GUARDED = {
     "socket.connect",
@@ -48,6 +48,26 @@ def target(event, args):
     return address
 
 
+def process_start(pid):
+    """The kernel start time of pid as `ps -o lstart=` prints it, or None.
+
+    This is the start half of every (pid, start) process identity the runner
+    registers, so the fixture and the runner must both use it.
+    """
+    try:
+        done = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=5,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return " ".join(done.stdout.split()) or None
+
+
 def guard(log, role):
     def write(record):
         with open(log, "a", encoding="utf-8") as file:
@@ -63,7 +83,10 @@ def guard(log, role):
         raise PermissionError(f"Benchmark guard blocked {event} to {blocked!r}")
 
     sys.addaudithook(hook)
-    write({"installed": role, "pid": os.getpid(), "at": time.time()})
+    # The exact identity of this launch, so the runner owns it even if it exits
+    # before the next process scan.
+    pid = os.getpid()
+    write({"installed": role, "pid": pid, "start": process_start(pid)})
 
 
 def main():
