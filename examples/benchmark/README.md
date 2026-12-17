@@ -1,0 +1,61 @@
+# Direct vs pooled benchmark
+
+Runs the same workload two ways against one local fixture and records what each costs on this machine:
+
+- **direct**: every client launches its own stdio MCP server.
+- **pooled**: one released Poolhouse gateway (`poolhouse.py serve`, unchanged) runs one server for all clients.
+
+Everything is offline and synthetic. The fixture is a tiny Python server with one tool, `lookup(guest, call)`, which returns `guest call sha256("guest:call")[:16]`. Each trial gets a fresh temporary registry, guard log and passes. The runner never reads `~/.config/poolhouse` or any environment file.
+
+## Run
+
+```sh
+uv run --locked python examples/benchmark/run.py
+uv run --locked python examples/benchmark/run.py --clients 1,5,10 --trials 5 --warm-calls 10 --timeout 60 --output result.json
+```
+
+The defaults are 1, 5 and 10 clients, 5 trials, 10 warm calls and a 60 s deadline per trial. The gateway uses its released address, `127.0.0.1:18790`. If anything is listening there, the runner exits with status 2 and measures nothing. Stop your own gateway first.
+
+The runner prints a verdict table and writes JSON to `examples/benchmark/results/<UTC time>.json`, a git-ignored directory. It exits 0 only when every check passes.
+
+## Workload
+
+For N clients, each client opens one MCP session, calls `initialize` and `list_tools`, then calls `lookup(guest=clientNN, call=i)` for `i = 0..warm_calls`. All N clients run concurrently inside the runner process.
+
+- direct: each client starts its own fixture over stdio, so N fixtures run.
+- pooled: the runner starts the gateway, which runs one fixture. It waits for `/healthz` to report `service: poolhouse`, this trial's registry revision and `bench` up. Then each client connects to `/servers/bench/mcp` with its own pass.
+
+Each trial runs both modes back to back. The first mode alternates between trials and flips between workload sizes.
+
+## Measurements
+
+- **cold**: per client, from trial start (before any process launches) to the first `lookup` result. Direct includes fixture start and `initialize`. Pooled includes gateway start, health checks, session setup and `initialize`.
+- **warm**: per call, the latency of each `lookup` after the first on the same session.
+- **gateway start**: pooled only, from launch to the first matching health reply. Health is polled every 20 ms.
+- **processes and peak RSS**: every 50 ms, `ps -A -o pid=,ppid=,rss=,args=` is sampled. The runner counts the processes whose command line carries the trial's marker (`bench-<uuid>`), plus their descendants. Sampling runs from before trial start until cleanup ends. One more snapshot is taken while every session is held open at a barrier, outside the timers. That snapshot must show N fixtures (direct) or the gateway plus one fixture (pooled). Peak count and peak summed RSS are separate maxima.
+- Clients live in the runner process, so neither mode counts them. Pooled counts the gateway and its fixture. The gateway runs through a shim mode of `run.py`, which adds about 0.5 MiB of client imports to pooled RSS.
+- **failures**: a client exception, error result, unexpected reply or missed deadline fails that client, and the trial continues. A wrong barrier count, a missing guard or a cleanup leftover also counts as a failure.
+
+## Checks
+
+- `responses_equal`: every planned (mode, size, trial, client, call) has exactly one reply, and that reply equals the expected string. Missing, duplicate and mismatched replies are counted.
+- `cleanup_ok`: the gateway gets SIGINT and up to 10 s before a kill. Within the next 10 s, no marker process may remain and port 18790 must refuse connections. Marker matching finds processes even after reparenting. Leftovers are terminated and recorded.
+- `live_provider_calls`: a Python audit hook runs in the runner, the gateway and every fixture. It blocks and logs any socket connect, sendto, sendmsg, getaddrinfo or gethostbyname whose target is not loopback or a Unix socket. Each guarded process logs that its hook is installed, and `guards_installed` confirms those lines are present. This must be 0.
+
+## Verdicts
+
+Lower is better for `peak_rss_mib`, `processes`, `cold_median_s` and `warm_median_s`. Each metric compares the mean of per-trial values, pooled minus direct. Latency uses each trial's median.
+
+- **neutral (insufficient trials)**: either mode has fewer than 2 valid trials.
+- **neutral (within variance)**: the difference is at most twice the larger per-trial standard deviation.
+- **neutral (within 5% of direct)**: the difference is at most 5% of the direct mean.
+- Otherwise the verdict is **improvement** (pooled lower) or **regression** (pooled higher).
+
+The table prints every verdict, regressions and neutral results included. The JSON holds every raw trial and sample, per-mode summaries (mean, stdev, min and max, median, p95, stdev of trial medians), versions, git commit and the methodology text.
+
+## Limits
+
+- The results describe this fixture on this machine. The fixture is a tiny Python server, so absolute numbers depend on it and on machine load. The runner does not measure tokens, context or cost.
+- RSS counts shared pages once per process. Short-lived peaks between samples can be missed. Each `ps` call takes time, so the achieved cadence is recorded per trial as `sampled_s / snapshots`.
+- The guard covers Python-level sockets only. Native code that bypasses them is out of scope.
+- Port 18790 must be free.
