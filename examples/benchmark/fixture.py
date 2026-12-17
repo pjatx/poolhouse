@@ -7,6 +7,7 @@ import json
 import os
 import socket
 import sys
+import time
 
 GUARDED = {
     "socket.connect",
@@ -62,7 +63,7 @@ def guard(log, role):
         raise PermissionError(f"Benchmark guard blocked {event} to {blocked!r}")
 
     sys.addaudithook(hook)
-    write({"installed": role, "pid": os.getpid()})
+    write({"installed": role, "pid": os.getpid(), "at": time.time()})
 
 
 def main():

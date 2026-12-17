@@ -1,13 +1,20 @@
+import asyncio
 import contextlib
 import io
 import json
+import os
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
+import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 BENCH = Path(__file__).resolve().parents[1] / "examples/benchmark"
 sys.path.insert(0, str(BENCH))
@@ -16,17 +23,23 @@ import fixture  # noqa: E402
 import run as bench  # noqa: E402
 
 MARKER = "bench-0123456789abcdef0123456789abcdef"
+T = "Thu Dec 17 12:00:00 2026"
 PS = f"""\
-  100     1  50000 /venv/bin/python examples/benchmark/run.py
-  200   100  20000 /venv/bin/python fixture.py --guard-log /tmp/{MARKER}-x/guard.log --trial {MARKER}
-  300   100  60000 /venv/bin/python run.py --gateway-shim /tmp/{MARKER}-x/registry.json /tmp/{MARKER}-x/guard.log
-  301   300  21000 /venv/bin/python fixture.py --trial {MARKER}
-  302   301   1000 /bin/sh -c helper
-  400     1  22000 /venv/bin/python fixture.py --trial {MARKER}
-  500   100    900 ps -ww -A -o pid=,ppid=,rss=,args=
-  600   100  23000 /venv/bin/python fixture.py --trial bench-ffffffffffffffffffffffffffffffff
-  700     1    400
+  100     1  50000 S {T}     /venv/bin/python examples/benchmark/run.py
+  200   100  20000 S {T}     /venv/bin/python fixture.py --guard-log /tmp/{MARKER}-x/guard.log --trial {MARKER}
+  300   100  60000 S {T}     /venv/bin/python run.py --gateway-shim /tmp/{MARKER}-x/registry.json /tmp/{MARKER}-x/guard.log
+  301   300  21000 S {T}     /venv/bin/python fixture.py --trial {MARKER}
+  302   301   1000 S {T}     /bin/sh -c helper
+  400     1  22000 S Thu Dec  3 06:59:12 2026     /venv/bin/python fixture.py --trial {MARKER}
+  500   100    900 S {T}     ps -ww -A -o pid=,ppid=,rss=,stat=,lstart=,args=
+  600   100  23000 S {T}     /venv/bin/python fixture.py --trial bench-ffffffffffffffffffffffffffffffff
+  700     1    400 S {T}
+  900   100      0 Z    {T}     <defunct>
 """
+
+
+def pids(found):
+    return sorted(pid for pid, _ in found)
 
 
 class TestFixture(unittest.TestCase):
@@ -86,16 +99,229 @@ class TestFixture(unittest.TestCase):
 class TestProcesses(unittest.TestCase):
     def test_counts_marker_processes_and_descendants(self):
         rows = bench.parse(PS)
-        self.assertEqual(len(rows), 9)
+        self.assertEqual(len(rows), 9)  # the zombie row is dropped
+        self.assertEqual(rows[5][3], "Thu Dec 3 06:59:12 2026")
         owned = bench.owned(rows, MARKER)
-        self.assertEqual(sorted(owned), [200, 300, 301, 302, 400])
+        self.assertEqual(pids(owned), [200, 300, 301, 302, 400])
+        self.assertIn((302, T), owned)
         self.assertEqual(sum(owned.values()), 124000)
 
     def test_ignores_sampler_and_other_trials(self):
-        owned = bench.owned(bench.parse(PS), MARKER)
+        owned = pids(bench.owned(bench.parse(PS), MARKER))
         self.assertNotIn(500, owned)
         self.assertNotIn(600, owned)
         self.assertNotIn(100, owned)
+
+    def test_registry_keeps_identities_across_snapshots(self):
+        ownership = bench.Ownership(MARKER)
+        self.assertIn(302, pids(ownership.update(bench.parse(PS))))
+        # The fixture exits; its helper is reparented and has no marker anywhere.
+        orphan = f"  302     1   1000 S {T}     /bin/sh -c helper\n"
+        self.assertEqual(pids(ownership.update(bench.parse(orphan))), [302])
+        # Its PID is reused by an unrelated process with another start time.
+        reused = "  302     1   1000 S Thu Dec 17 12:05:00 2026     /bin/sh -c other\n"
+        self.assertEqual(ownership.update(bench.parse(reused)), {})
+        self.assertIn((302, T), ownership.known)
+        self.assertNotIn((302, "Thu Dec 17 12:05:00 2026"), ownership.known)
+
+    def test_guard_log_registers_launch_between_scans(self):
+        row = bench.parse(f"  800     1   5000 S {T}     /venv/bin/python fixture.py\n")
+        at = bench.started_at(T) + 0.5
+        ownership = bench.Ownership(MARKER)
+        line = {"installed": "fixture", "pid": 800, "at": at}
+        self.assertEqual(pids(ownership.update(row, [line])), [800])
+        self.assertEqual(pids(ownership.update(row)), [800])
+        stale = {"installed": "fixture", "pid": 800, "at": at + 3600}
+        self.assertEqual(bench.Ownership(MARKER).update(row, [stale]), {})
+
+    def test_direct_fixture_launch_is_registered_from_guard_log(self):
+        async def probe(log):
+            # Another marker, so only the guard log can identify the fixture.
+            ownership = bench.Ownership("bench-other", log)
+            args = [str(BENCH / "fixture.py"), "--guard-log", str(log)]
+            args += ["--trial", MARKER]
+            with open(os.devnull, "w") as errors:
+                async with bench.direct_sessions(args, errors)("client01") as client:
+                    await client.initialize()
+                    pid = json.loads(log.read_text().splitlines()[0])["pid"]
+                    found = ownership.scan()
+            return pid, found, ownership.known
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pid, found, known = asyncio.run(probe(Path(tmp) / "guard.log"))
+        self.assertIn(pid, pids(found))
+        self.assertIn(pid, pids(known))
+
+    def test_terminate_never_signals_a_reused_pid(self):
+        child = subprocess.Popen(["sleep", "30"])
+        try:
+            ownership = bench.Ownership(MARKER)
+            stale = (child.pid, "Mon Jan 1 00:00:00 2001")
+            ownership.known.add(stale)
+            self.assertFalse(bench.signal_identity(stale, signal.SIGTERM))
+            self.assertEqual(bench.terminate(ownership), [])
+            self.assertIsNone(child.poll())
+            ownership.register(child.pid)
+            self.assertEqual(bench.terminate(ownership), [])
+            self.assertEqual(child.wait(5), -signal.SIGTERM)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+
+
+class Session:
+    async def initialize(self):
+        pass
+
+    async def list_tools(self):
+        return SimpleNamespace(tools=[SimpleNamespace(name="lookup")])
+
+    async def call_tool(self, _, data):
+        text = bench.reply(**data)
+        return SimpleNamespace(isError=False, content=[SimpleNamespace(text=text)])
+
+
+class TestCohort(unittest.TestCase):
+    def run_cohort(self, fail_first):
+        finish = threading.Event()
+
+        async def probe():
+            failed = asyncio.Event()
+
+            @contextlib.asynccontextmanager
+            async def session(name):
+                if fail_first and name == "client01":
+                    failed.set()
+                    raise OSError("fixture launch failed")
+                if fail_first:
+                    await failed.wait()
+                yield Session()
+
+            def sample():
+                finish.wait(2)
+                return {(123, T): 10}
+
+            loop = asyncio.get_running_loop()
+            cohort = bench.Cohort(2, sample)
+            clients = [bench.Client("client01"), bench.Client("client02")]
+            deadline = loop.time() + 0.2
+            tasks = [
+                asyncio.create_task(
+                    bench.visit(c, session, time.perf_counter(), deadline, cohort, 1)
+                )
+                for c in clients
+            ]
+            done, _ = await asyncio.wait(tasks, timeout=1)
+            for task in tasks:
+                task.cancel()
+            return len(done), cohort, clients
+
+        try:
+            return asyncio.run(probe())
+        finally:
+            finish.set()
+
+    def test_failed_client_does_not_wait_at_barrier(self):
+        done, cohort, clients = self.run_cohort(fail_first=True)
+        self.assertEqual(done, 2)
+        self.assertTrue(cohort.released.is_set())
+        self.assertIn("failed before the barrier", cohort.unavailable)
+        self.assertIn("fixture launch failed", clients[0].error)
+
+    def test_snapshot_past_deadline_releases_every_client(self):
+        done, cohort, clients = self.run_cohort(fail_first=False)
+        self.assertEqual(done, 2)
+        self.assertIsNone(cohort.processes)
+        self.assertIn("snapshot interrupted", cohort.unavailable)
+        self.assertTrue(all(c.error.startswith("TimeoutError") for c in clients))
+
+
+class TestTrialCleanup(unittest.TestCase):
+    def run_pooled(self, wait_ready, session_for, port_open, cancel_on):
+        child = subprocess.Popen(
+            [sys.executable, "-B", "-c", "import sys; sys.stdin.read()"],
+            stdin=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+
+        real_popen = subprocess.Popen
+
+        def gateway_popen(command, **kwargs):
+            if "--gateway-shim" in command:
+                return child
+            return real_popen(command, **kwargs)
+
+        async def probe():
+            with (
+                patch.object(bench, "port_open", port_open),
+                patch.object(bench, "wait_ready", wait_ready),
+                patch.object(bench, "pooled_sessions", lambda _: session_for),
+                patch.object(bench.subprocess, "Popen", gateway_popen),
+            ):
+                args = SimpleNamespace(timeout=20, warm_calls=1)
+                task = asyncio.create_task(bench.run_trial("pooled", 1, 1, 1, args))
+                if cancel_on is None:
+                    return await task
+                await asyncio.wait_for(cancel_on.wait(), 10)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                return None
+
+        try:
+            return asyncio.run(probe()), child.poll()
+        finally:
+            if child.poll() is None:
+                child.kill()
+            child.stdin.close()
+            child.wait(5)
+
+    def test_cancel_during_readiness_stops_gateway(self):
+        ready = asyncio.Event()
+
+        async def wait_ready(*args):
+            ready.set()
+            await asyncio.Future()
+
+        _, status = self.run_pooled(wait_ready, None, lambda: False, ready)
+        self.assertIsNotNone(status)
+
+    def test_cancel_during_clients_stops_gateway(self):
+        started = asyncio.Event()
+
+        async def wait_ready(*args):
+            pass
+
+        @contextlib.asynccontextmanager
+        async def session_for(name):
+            started.set()
+            await asyncio.Future()
+            yield
+
+        _, status = self.run_pooled(wait_ready, session_for, lambda: False, started)
+        self.assertIsNotNone(status)
+
+    def test_gateway_start_excludes_port_probe(self):
+        calls = []
+
+        def slow_port_open():
+            calls.append(None)
+            if len(calls) == 1:
+                time.sleep(0.5)
+            return False
+
+        async def wait_ready(*args):
+            pass
+
+        @contextlib.asynccontextmanager
+        async def session_for(name):
+            raise OSError("no session")
+            yield
+
+        result, _ = self.run_pooled(wait_ready, session_for, slow_port_open, None)
+        self.assertLess(result["gateway_start_s"], 0.25)
+        self.assertEqual(result["barrier"]["unavailable"].split()[0], "1")
 
 
 def trial(mode, rss, processes, cold, warm, clients=2):

@@ -43,7 +43,8 @@ SAMPLE_INTERVAL = 0.05
 HEALTH_INTERVAL = 0.02
 GATEWAY_STOP = 10
 SETTLE = 10
-PS = ["ps", "-ww", "-A", "-o", "pid=,ppid=,rss=,args="]
+PS = ["-ww", "-A", "-o", "pid=,ppid=,rss=,stat=,lstart=,args="]
+GUARD_SKEW = 60
 METRICS = ("peak_rss_mib", "processes", "cold_median_s", "warm_median_s")
 MODES = ("direct", "pooled")
 
@@ -62,10 +63,12 @@ METHODOLOGY = {
     "lookup result. Direct includes fixture spawn and initialize. Pooled includes "
     "gateway start to healthy, session setup and initialize.",
     "warm": "Per call, latency of each lookup after the first on the same session.",
-    "gateway_start": "Pooled only, from gateway launch to the first matching "
+    "gateway_start": "Pooled only, from just before gateway launch to the first matching "
     f"health reply, polled every {HEALTH_INTERVAL} s.",
-    "processes": "Every process whose command line carries the trial marker, plus "
-    "its descendants, sampled with ps every "
+    "processes": "Every process whose command line carries the trial marker or "
+    "whose (pid, start time) identity the trial registered (gateway at launch, "
+    "fixtures from their guard line, anything the sampler saw), plus "
+    "descendants, excluding zombies, sampled with ps every "
     f"{SAMPLE_INTERVAL} s from before trial start until cleanup ends, plus one "
     "snapshot while every session is held open at a cohort barrier outside the "
     "timers. Pooled counts the gateway and its fixture; direct counts the N "
@@ -98,44 +101,141 @@ METHODOLOGY = {
 
 
 def parse(text):
+    """Rows of (pid, ppid, rss KiB, start time, args), without zombies."""
     rows = []
     for line in text.splitlines():
-        parts = line.split(None, 3)
-        if len(parts) >= 3:
-            args = parts[3] if len(parts) == 4 else ""
-            rows.append((int(parts[0]), int(parts[1]), int(parts[2]), args))
+        parts = line.split(None, 9)
+        if len(parts) >= 9 and not parts[3].startswith("Z"):
+            start = " ".join(parts[4:9])
+            args = parts[9] if len(parts) == 10 else ""
+            rows.append((int(parts[0]), int(parts[1]), int(parts[2]), start, args))
     return rows
 
 
-def owned(rows, marker):
+def started_at(start):
+    try:
+        return time.mktime(time.strptime(start, "%a %b %d %H:%M:%S %Y"))
+    except ValueError:
+        return None
+
+
+def launched(start, guard_line):
+    """True when a ps start time fits a guard line written at process startup."""
+    at, began = guard_line.get("at"), started_at(start)
+    return at is not None and began is not None and at - GUARD_SKEW <= began <= at + 1
+
+
+def owned(rows, marker, known=(), guards=()):
+    """Map (pid, start) to RSS KiB for every process the trial owns.
+
+    Roots are marker rows, registered identities still alive with the same
+    start time, and guard-log launches whose start time fits. Descendants of
+    any root are owned too, and the caller registers them.
+    """
     children = {}
-    rss = {}
-    for pid, ppid, kib, _ in rows:
-        children.setdefault(ppid, []).append(pid)
-        rss[pid] = kib
+    by_pid = {}
+    for row in rows:
+        children.setdefault(row[1], []).append(row[0])
+        by_pid[row[0]] = row
+    launches = {line["pid"]: line for line in guards if "pid" in line}
+    stack = [
+        pid
+        for pid, _, _, start, args in rows
+        if marker in args
+        or (pid, start) in known
+        or (pid in launches and launched(start, launches[pid]))
+    ]
     found = {}
-    stack = [pid for pid, _, _, args in rows if marker in args]
     while stack:
-        pid = stack.pop()
-        if pid not in found:
-            found[pid] = rss[pid]
+        pid, _, kib, start, _ = by_pid[stack.pop()]
+        if (pid, start) not in found:
+            found[(pid, start)] = kib
             stack.extend(children.get(pid, []))
     return found
 
 
-def snapshot(marker):
-    done = subprocess.run(PS, capture_output=True, text=True, check=True, timeout=5)
-    return owned(parse(done.stdout), marker)
+def ps(*args):
+    done = subprocess.run(
+        ["ps", *args],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=5,
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    return done.stdout
+
+
+def start_time(pid):
+    """The process start time for pid, or None if it is not running."""
+    try:
+        return " ".join(ps("-o", "lstart=", "-p", str(pid)).split()) or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def tolerant_guard(log):
+    lines = []
+    if log is not None and log.exists():
+        for line in log.read_text().splitlines():
+            try:
+                lines.append(json.loads(line))
+            except ValueError:
+                pass
+    return lines
+
+
+class Ownership:
+    """Process identities (pid, start time) a trial has ever owned."""
+
+    def __init__(self, marker, log=None):
+        self.marker = marker
+        self.log = log
+        self.lock = threading.Lock()
+        self.known = set()
+
+    def update(self, rows, guards=()):
+        with self.lock:
+            found = owned(rows, self.marker, self.known, guards)
+            self.known.update(found)
+        return found
+
+    def scan(self):
+        return self.update(parse(ps(*PS)), tolerant_guard(self.log))
+
+    def register(self, pid):
+        start = start_time(pid)
+        if start is not None:
+            with self.lock:
+                self.known.add((pid, start))
+
+    def alive(self):
+        """Fallback when a full scan fails: registered identities still alive."""
+        with self.lock:
+            known = list(self.known)
+        return {ident: 0 for ident in known if start_time(ident[0]) == ident[1]}
+
+
+def signal_identity(identity, sig):
+    """Signal pid only if it is still the same process instance."""
+    pid, start = identity
+    if start_time(pid) != start:
+        return False
+    try:
+        os.kill(pid, sig)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 class Sampler(threading.Thread):
-    def __init__(self, marker):
+    def __init__(self, ownership):
         super().__init__(daemon=True)
-        self.marker = marker
+        self.ownership = ownership
         self.stopped = threading.Event()
         self.lock = threading.Lock()
         self.snapshots = self.failed = self.processes = self.rss_kib = 0
-        self.pids = set()
+        self.seconds = None
 
     def run(self):
         self.began = time.monotonic()
@@ -146,7 +246,7 @@ class Sampler(threading.Thread):
 
     def take(self):
         try:
-            found = snapshot(self.marker)
+            found = self.ownership.scan()
         except (OSError, ValueError, subprocess.SubprocessError):
             with self.lock:
                 self.failed += 1
@@ -155,29 +255,59 @@ class Sampler(threading.Thread):
             self.snapshots += 1
             self.processes = max(self.processes, len(found))
             self.rss_kib = max(self.rss_kib, sum(found.values()))
-            self.pids.update(found)
         return found
 
-    def stop(self):
+    def stop(self, timeout=None):
         self.stopped.set()
-        self.join()
+        if self.is_alive():
+            self.join(timeout)
 
 
 class Cohort:
+    """Barrier where every successful client holds its session for one snapshot.
+
+    Failed clients arrive without waiting. Waiters run inside the workload
+    deadline, and the barrier is released in a finally whatever happens to the
+    snapshot, which is then recorded as unavailable.
+    """
+
     def __init__(self, size, take):
         self.size = size
         self.take = take
         self.arrived = 0
+        self.failed = 0
         self.processes = None
+        self.unavailable = None
         self.released = asyncio.Event()
 
     async def hold(self):
         self.arrived += 1
         if self.arrived == self.size:
-            found = await asyncio.to_thread(self.take)
-            self.processes = None if found is None else len(found)
-            self.released.set()
+            await self.snapshot()
         await self.released.wait()
+
+    def leave(self):
+        self.arrived += 1
+        self.failed += 1
+        if self.arrived == self.size:
+            self.unavailable = f"{self.failed} client(s) failed before the barrier"
+            self.released.set()
+
+    async def snapshot(self):
+        try:
+            if self.failed:
+                self.unavailable = f"{self.failed} client(s) failed before the barrier"
+                return
+            found = await asyncio.to_thread(self.take)
+            if found is None:
+                self.unavailable = "snapshot failed"
+            else:
+                self.processes = len(found)
+        except BaseException as error:
+            self.unavailable = f"snapshot interrupted: {type(error).__name__}"
+            raise
+        finally:
+            self.released.set()
 
 
 class Client:
@@ -217,7 +347,7 @@ async def visit(client, session_for, t0, deadline, cohort, warm_calls):
     except Exception as error:
         client.error = f"{type(error).__name__}: {error}"[:300]
         if not held:
-            await cohort.hold()
+            cohort.leave()
 
 
 def direct_sessions(fixture_args, errors):
@@ -291,36 +421,55 @@ def stop_gateway(gateway):
         return True
 
 
-async def settle(marker):
+def scan_or_alive(ownership):
+    try:
+        return ownership.scan()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ownership.alive()
+
+
+async def settle(ownership):
     end = time.monotonic() + SETTLE
     while True:
         try:
-            found = await asyncio.to_thread(snapshot, marker)
+            found = await asyncio.to_thread(ownership.scan)
         except (OSError, ValueError, subprocess.SubprocessError):
             found = None
         free = not port_open()
         if found == {} and free:
             return [], True
         if time.monotonic() > end:
-            return None if found is None else sorted(found), free
+            return None if found is None else sorted(pid for pid, _ in found), free
         await asyncio.sleep(0.1)
 
 
-def terminate(marker):
+def terminate(ownership):
+    """Signal every owned identity, revalidating each just before its signal."""
+    found = {}
     for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 2)):
-        found = snapshot(marker)
-        for pid in found:
-            try:
-                os.kill(pid, sig)
-            except ProcessLookupError:
-                pass
+        found = scan_or_alive(ownership)
+        for identity in found:
+            signal_identity(identity, sig)
         end = time.monotonic() + wait
         while found and time.monotonic() < end:
             time.sleep(0.1)
-            found = snapshot(marker)
+            found = scan_or_alive(ownership)
         if not found:
             return []
-    return sorted(found)
+    return sorted(pid for pid, _ in found)
+
+
+def abort(gateway, sampler, ownership):
+    """Bounded cleanup when a trial is interrupted; never raises."""
+    for step in (
+        lambda: gateway is not None and stop_gateway(gateway),
+        lambda: sampler.stop(timeout=5),
+        lambda: terminate(ownership),
+    ):
+        try:
+            step()
+        except Exception as error:
+            print(f"trial cleanup step failed: {error!r}", file=sys.stderr)
 
 
 def guard_evidence(lines):
@@ -365,7 +514,8 @@ async def run_trial(mode, clients, trial, order, args):
         fixture_args = [str(HERE / "fixture.py"), "--guard-log", str(log)]
         fixture_args += ["--trial", marker]
         records = [Client(name) for name in names]
-        sampler = Sampler(marker)
+        ownership = Ownership(marker, log)
+        sampler = Sampler(ownership)
         cohort = Cohort(clients, sampler.take)
         gateway = None
         if mode == "direct":
@@ -388,56 +538,68 @@ async def run_trial(mode, clients, trial, order, args):
             }
             env.update({f"POOLHOUSE_{n.upper()}": p for n, p in passes.items()})
             session_for = pooled_sessions(passes)
-        sampler.start()
-        deadline = asyncio.get_running_loop().time() + args.timeout
-        t0 = time.perf_counter()
-        if mode == "pooled":
-            try:
-                if port_open():
-                    raise RuntimeError(f"{AUTHORITY} in use before launch")
-                gateway = subprocess.Popen(
-                    [
-                        sys.executable,
-                        str(Path(__file__).resolve()),
-                        "--gateway-shim",
-                        str(registry),
-                        str(log),
-                    ],
-                    env=env,
-                    cwd=tmp,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=errors,
+        measured = False
+        try:
+            sampler.start()
+            deadline = asyncio.get_running_loop().time() + args.timeout
+            t0 = time.perf_counter()
+            if mode == "pooled":
+                try:
+                    if port_open():
+                        raise RuntimeError(f"{AUTHORITY} in use before launch")
+                    launch = time.perf_counter()
+                    gateway = subprocess.Popen(
+                        [
+                            sys.executable,
+                            str(Path(__file__).resolve()),
+                            "--gateway-shim",
+                            str(registry),
+                            str(log),
+                        ],
+                        env=env,
+                        cwd=tmp,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=errors,
+                    )
+                    ownership.register(gateway.pid)
+                    await wait_ready(gateway, revision(servers), deadline)
+                    gateway_start = time.perf_counter() - launch
+                except (OSError, RuntimeError, TimeoutError) as error:
+                    for record in records:
+                        record.error = f"gateway not ready: {error}"
+            if not any(record.error for record in records):
+                await asyncio.gather(
+                    *(
+                        visit(
+                            record, session_for, t0, deadline, cohort, args.warm_calls
+                        )
+                        for record in records
+                    )
                 )
-                await wait_ready(gateway, revision(servers), deadline)
-                gateway_start = time.perf_counter() - t0
-            except (OSError, RuntimeError, TimeoutError) as error:
-                for record in records:
-                    record.error = f"gateway not ready: {error}"
-        if not any(record.error for record in records):
-            await asyncio.gather(
-                *(
-                    visit(record, session_for, t0, deadline, cohort, args.warm_calls)
-                    for record in records
-                )
+            elif cohort.unavailable is None:
+                cohort.unavailable = "no client reached the barrier"
+            if gateway is not None:
+                killed = await asyncio.to_thread(stop_gateway, gateway)
+            leftovers, port_free = await settle(ownership)
+            sampler.stop()
+            remaining = (
+                [] if leftovers == [] else await asyncio.to_thread(terminate, ownership)
             )
-        if gateway is not None:
-            killed = await asyncio.to_thread(stop_gateway, gateway)
-        leftovers, port_free = await settle(marker)
-        sampler.stop()
-        remaining = (
-            [] if leftovers == [] else await asyncio.to_thread(terminate, marker)
-        )
+            measured = True
+        finally:
+            if not measured:
+                # Synchronous so a repeated cancel cannot skip it; bounded by
+                # GATEWAY_STOP plus the terminate waits.
+                abort(gateway, sampler, ownership)
         installed, blocked = guard_evidence(read_guard(log))
     wanted = {"fixture": clients} if mode == "direct" else {"gateway": 1, "fixture": 1}
     guard_ok = all(installed.get(role, 0) >= n for role, n in wanted.items())
     failures = [{"client": r.name, "error": r.error} for r in records if r.error]
     if not failures and cohort.processes != expected:
+        seen = cohort.unavailable or f"saw {cohort.processes} processes"
         failures.append(
-            {
-                "client": None,
-                "error": f"barrier saw {cohort.processes} processes, expected {expected}",
-            }
+            {"client": None, "error": f"barrier {seen}, expected {expected}"}
         )
     if not guard_ok:
         failures.append({"client": None, "error": f"guard not installed: {installed}"})
@@ -460,8 +622,12 @@ async def run_trial(mode, clients, trial, order, args):
         "snapshots": sampler.snapshots,
         "failed_snapshots": sampler.failed,
         "sampled_s": sampler.seconds,
-        "owned_pids": sorted(sampler.pids),
-        "barrier": {"processes": cohort.processes, "expected": expected},
+        "owned_pids": sorted({pid for pid, _ in ownership.known}),
+        "barrier": {
+            "processes": cohort.processes,
+            "expected": expected,
+            "unavailable": cohort.unavailable,
+        },
         "gateway_start_s": gateway_start,
         "cold_s": [r.cold for r in records if r.cold is not None],
         "warm_s": [sample for r in records for sample in r.warm],
