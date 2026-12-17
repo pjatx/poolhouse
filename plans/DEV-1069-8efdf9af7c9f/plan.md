@@ -49,9 +49,11 @@ One JSON object per line, UTF-8, fields exactly:
 - `time`: UTC, whole seconds. `route`: the server name from `/servers/<name>/mcp`.
 - `client`: the client name whose pass matched. On a denial, the name of the client
   whose pass was presented if it belongs to any configured client, else `null`.
-- `tool`: the tool name for `tools/call`, only if it matches
-  `[A-Za-z0-9_.-]{1,128}`, otherwise the literal `"invalid"`; `null` when no tool name
-  was seen (denials, 503).
+- `tool`: the tool name for `tools/call`, only if the name is in that route's trusted
+  catalog (names the child itself returned from `tools/list`, collected by
+  `WatchedSession.list_tools`) and contains no configured client pass; otherwise the
+  fixed label `"unknown"`. `null` when no tool call was seen (denials, 503). A
+  client-supplied name is never written unless the child advertised it (PL-1).
 - `elapsed_ms`: integer milliseconds from request arrival to handler return.
 - `outcome`: one of `success`, `denied`, `timeout`, `failure`.
 
@@ -75,10 +77,15 @@ or response bodies, child output, or exception text.
   inside the proxy's tool handler.
 - `WatchedSession` (already our `ClientSession` subclass, and the object
   `mcp_proxy` calls as `remote_app`) overrides `call_tool(name, *args, **kwargs)`:
-  set `call.tool`; on return, `outcome = "failure" if result.isError else "success"`;
-  on `McpError` with `error.error.code == httpx.codes.REQUEST_TIMEOUT` (the SDK's
-  read-timeout error) `timeout`; on any other exception `failure`; always re-raise.
-  It never reads arguments or results beyond `isError`.
+  set `call.tool` to the trusted label above; on return,
+  `outcome = "failure" if result.isError else "success"`; on `McpError` with
+  `error.error.code == httpx.codes.REQUEST_TIMEOUT` **and** a chained `TimeoutError`
+  (`__context__`/`__cause__`, the SDK's local read timeout; a child-sent 408 has none)
+  `timeout`; on any other exception `failure`; always re-raise. It never reads
+  arguments or results beyond `isError`.
+- `WatchedSession.list_tools(...)` calls the parent and adds each returned tool name
+  to the session's catalog set (all pages that pass through). The catalog lives on
+  the session, so a restarted child starts with an empty one.
 - After `handle_request` returns or raises, `make_app` writes a record if
   `call.tool` is set (outcome defaults to `failure` if none was recorded). If the
   context does not propagate, the tests below fail; there is no fallback path.
@@ -86,13 +93,22 @@ or response bodies, child output, or exception text.
 ### Bounded, private file (`AuditLog` in `poolhouse.py`)
 
 - `AuditLog(path, max_bytes=1_048_576, backups=2)`: at most
-  `max_bytes * (backups + 1)` plus one line on disk (`path`, `path.1`, `path.2`).
-- Each `record(**fields)` call opens with
-  `os.open(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600)`, `fchmod`s to
-  `0o600` (fixes a pre-existing wider file), and writes one line. Before writing, if
-  `size + len(line) > max_bytes` and the file is non-empty, rotate:
-  `path.(n-1) -> path.n` down to `path -> path.1` with `os.replace`, oldest dropped.
-  The parent directory is created with mode `0o700` on first use if missing.
+  `max_bytes * (backups + 1)` bytes on disk (`path`, `path.1`, `path.2`).
+- Each `record(**fields)` call encodes the line first; a line longer than
+  `max_bytes` is dropped (counted as a failure), never written.
+- Open with `os.open(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK,
+  0o600)`, then `fstat` the descriptor: anything but a regular file (FIFO, device,
+  directory) is closed and treated as a write failure before any chmod or write, so a
+  FIFO path can never stall the event loop (PL-3). Then `fchmod` to `0o600` (fixes a
+  pre-existing wider file).
+- If `fstat.st_size + len(line) > max_bytes` and the file is non-empty: **close the
+  descriptor**, rotate `path.(n-1) -> path.n` down to `path -> path.1` with
+  `os.replace` (oldest dropped), then **reopen a fresh active file** with the same
+  open + regular-file check and write there, so new lines never land in a backup.
+  During rotation every retained backup that is not a regular file or is larger than
+  `max_bytes` is removed and the rest are `chmod`ed to `0o600`, so all generations
+  stay private and within `max_bytes` each (PL-2).
+- The parent directory is created with mode `0o700` on first use if missing.
 - Writes are synchronous and tiny on the event-loop thread; no background task.
 - Any `OSError` (unwritable directory, disk full, symlink refused, rotation error)
   is caught. The request is unaffected and its response is unchanged. On the first
@@ -122,14 +138,18 @@ plus a synthetic test MCP server fixture if needed (e.g.
   synthetic passes), records for success, denial, timeout and failure are written with
   the documented fields and values. The test sends recognizable sentinel strings as
   tool arguments, in a result, in an extra header, in the pass, and in exception /
-  error text, and asserts none of them appear in any audit file (including rotated
-  ones). Timeout uses a short patched read timeout, not a 60 s wait.
+  error text, **and as tool names (a synthetic pass and a regex-valid sentinel sent as
+  the tool name, which must be recorded as `"unknown"`)**, and asserts none of them
+  appear in any audit file (including rotated ones). Timeout uses a short patched read
+  timeout, not a 60 s wait; a child that returns a JSON-RPC 408 error immediately is
+  recorded as `failure`, not `timeout`.
 - **P2.** Tests exercise: rotation (small `max_bytes`, bounded file count, newest
-  records kept); private permissions (`0o600` file, `0o700` created directory, a
-  pre-existing `0o644` file narrowed); disabled logging (no flag: no file is created
-  and calls work); write failures (unwritable or symlinked path: calls on the same and
-  unaffected routes still respond with the normal status, one warning, counter
-  increments). `OPERATIONS.md` documents the behavior. `serve --audit-log` and
+  records kept, new lines in the active file after rotation, aggregate bytes within
+  the bound, an oversized line dropped); private permissions (`0o600` file and
+  backups, `0o700` created directory, a pre-existing `0o644` file or backup narrowed);
+  disabled logging (no flag: no file is created and calls work); write failures
+  (unwritable, symlinked and FIFO paths: calls on the same and unaffected routes still
+  respond promptly with the normal status, one warning, counter increments). `OPERATIONS.md` documents the behavior. `serve --audit-log` and
   `install --audit-log` plumbing is covered (argument reaches `serve`; the service
   command contains the absolute path).
 - Whole suite `uv run --locked python -m unittest discover -s tests -v` and
@@ -137,4 +157,12 @@ plus a synthetic test MCP server fixture if needed (e.g.
 
 ## Carried findings
 
-(none yet)
+Plan review 0001 (FAIL, 3 Critical, approach retained). Critical corrections, applied
+above and must-pass:
+
+Critical PL-1: Use trusted per-route tool names, substitute a fixed label for unknown names, and redact configured passes even in catalog names.
+Critical PL-2: Reopen the active path after rotation, reject lines larger than the byte limit, and enforce size and private permissions across retained generations.
+Critical PL-3: Reject nonregular audit paths using a nonblocking open and descriptor validation before chmod or write.
+
+Advisory (not acceptance criteria): PL-4 (Major) an upstream JSON-RPC 408 must not be
+recorded as a local timeout; folded into the design above (chained `TimeoutError`).
