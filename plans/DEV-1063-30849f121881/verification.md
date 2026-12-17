@@ -60,7 +60,7 @@ home. The env file was synthetic, `chmod 600`. An unrelated sentinel LaunchAgent
 | restart | `kickstart -k` gave a new PID with `runs=2`. Ready. Tool call OK | PASS |
 | gateway SIGKILL | launchd relaunched it after the 30 s throttle: new PID, `runs=3`, ready | PASS |
 | uninstall | Target not loaded. Plist removed. Registry and env file kept. Port free | PASS |
-| Unrelated services | The sentinel kept the same PID throughout. Persistent launchd labels in the GUI domain numbered 567 before and after, with no differing labels; transient UUID-suffixed XPC instances were excluded because they churn when idle. No poolhouse-named label remained | PASS |
+| Unrelated services | The sentinel kept the same PID throughout. The filtered sets of persistent launchd labels in the GUI domain matched before install and after uninstall (transient UUID-suffixed XPC instances were excluded because they churn when idle). The test label was absent after uninstall | PASS |
 
 ### Linux systemd (disposable container)
 
@@ -88,7 +88,7 @@ running first. The container and image were removed afterwards.
 
 | Platform | Exercised | Not exercised |
 | --- | --- | --- |
-| macOS | `launchctl bootstrap` into the live GUI domain (the same path `RunAtLoad` takes at login), and KeepAlive relaunch after SIGKILL | A real logout/login or reboot. Automatic discovery of `~/Library/LaunchAgents` at login: the test plist lived under a temp home and was bootstrapped explicitly. A reboot needs the operator's attended check |
+| macOS | Explicit `launchctl bootstrap` of the temporary LaunchAgent into the live GUI domain, start on load (`RunAtLoad`), and `KeepAlive` relaunch after SIGKILL | A real logout/login or reboot. Automatic discovery of `~/Library/LaunchAgents` at login: the test plist lived under a temp home and was bootstrapped explicitly. A reboot needs the operator's attended check |
 | Linux | **Container reboot**: `docker restart` with Poolhouse still installed. With no login and no manual start, the lingering user manager started `poolhouse.service`. It was `enabled/active`, `status` showed `alpha up`, and a tool call succeeded | A real kernel/host reboot, and an interactive login session without lingering |
 
 ## P3. Public material, site links and snippets
@@ -101,9 +101,9 @@ running first. The container and image were removed afterwards.
   `~/.hermes/config.yaml`, and package hashes in `uv.lock`. The only IP was
   `127.0.0.1`. The commit author is the GitHub noreply address. No private
   material was found.
-- **Anchors.** 26 anchored links from `site/index.html`, `site/poolhouse.js`,
-  `README.md`, `OPERATIONS.md` and `COOKBOOK.md` resolve to headings on this branch.
-  That includes `OPERATIONS.md#guided-setup`, `#install-a-background-service` and
+- **Anchors.** Every anchored link in `site/index.html`, `site/poolhouse.js`
+  (including the generated recipe links), `README.md`, `OPERATIONS.md` and
+  `COOKBOOK.md` resolves to a heading on this branch. That includes `OPERATIONS.md#guided-setup`, `#install-a-background-service` and
   `#add-or-remove-a-server`, `README.md#quick-start`, and the five generated
   `COOKBOOK.md#<recipe>` anchors.
 - **External links.** `poolhouse.wtf`, the uv install guide, the repo, the issue
@@ -115,13 +115,37 @@ running first. The container and image were removed afterwards.
   recipes and parsed as JSON, TOML and YAML. It matched the parsed output of
   `./poolhouse config claude|codex|hermes` from a synthetic registry at the default
   authority: 15 of 15 matched.
+- **README and OPERATIONS parity.** Checked separately from the 15 site matches, offline,
+  under `HOME=$TMP_HOME` (from `mktemp -d`) with `CODEX_HOME` and `HERMES_HOME` unset.
+  `./poolhouse add examples/github.json --client claude --client codex --client hermes`
+  and `./poolhouse add examples/custom.json --client editor --client terminal` built the
+  registry. The CLI output was parsed with `json`, `tomllib` and `yaml` from the locked
+  environment. No gateway was contacted.
+
+  | Documentation | CLI output | Result |
+  | --- | --- | --- |
+  | README "Connect a client" Claude Code JSON | `config claude` (JSON) | MATCH |
+  | README "Connect a client" Codex TOML | `config codex` (TOML) | MATCH |
+  | README "Connect a client" Hermes YAML | `config hermes` (YAML) | MATCH |
+  | OPERATIONS custom URL `http://127.0.0.1:18790/servers/custom/mcp` | `list` row for `custom`, and the `url` in both config outputs below | MATCH |
+  | OPERATIONS `./poolhouse config editor` (JSON) and pass `POOLHOUSE_EDITOR` | Parses as JSON; `Authorization: Bearer ${POOLHOUSE_EDITOR}` | MATCH |
+  | OPERATIONS `./poolhouse config terminal --format toml` and pass `POOLHOUSE_TERMINAL` | Parses as TOML; `bearer_token_env_var = "POOLHOUSE_TERMINAL"` | MATCH |
+  | OPERATIONS "defaults are TOML for `codex`, YAML for `hermes` and JSON for other names" | With no `--format`: `codex` printed TOML, `hermes` YAML, `claude` and `editor` JSON | MATCH |
+
+  Placeholder names: the README uses the `github` route and the recipe's own clients
+  (`claude`, `codex`, `hermes`), so no substitution was needed. OPERATIONS uses
+  `editor` and `terminal`, which are names the operator chooses with `--client`; they
+  were used as written. The README's `reviewer` under "Other clients" is a prose
+  placeholder with no template and was not compared. No mismatch was found.
 
 ## Operator checklist (attended merge; not done by this run)
 
-- [ ] Review and merge the PR (attended). Merge method: ________
-- [ ] Record the exact `main` commit after the merge: `git rev-parse origin/main` = ________
-- [ ] Confirm the three original commits (3773240, 95e26f1, 5d83d98) are ancestors of that commit (`git merge-base --is-ancestor <sha> origin/main`)
-- [ ] Cloudflare static Worker deploy for `site/`: deployment ID ________, deployed commit ________ (must equal the main commit above), result ________
+- [ ] Before merging: use a **merge commit** so the three original commits keep their SHAs. Do not squash or rebase
+- [ ] Review and merge the PR (attended). PR number: ________
+- [ ] Record the full merge commit SHA as GitHub reports it: `gh pr view <n> --json mergeCommit -q .mergeCommit.oid` = ________
+- [ ] `git fetch origin`, then confirm that SHA is on `main`: `git merge-base --is-ancestor <merge-sha> origin/main` exits 0
+- [ ] Confirm the three original commits are ancestors of the recorded merge SHA, each exiting 0: `git merge-base --is-ancestor 3773240 <merge-sha>`, `git merge-base --is-ancestor 95e26f1 <merge-sha>`, `git merge-base --is-ancestor 5d83d98 <merge-sha>`
+- [ ] Cloudflare static Worker deploy for `site/`: deployment ID ________, source commit ________ (must equal the recorded merge SHA), result ________
 - [ ] After the deploy, open `https://poolhouse.wtf/` and confirm the three new OPERATIONS.md links resolve, including the anchors: `#guided-setup`, `#install-a-background-service` and `#add-or-remove-a-server`
-- [ ] Production gateway: no change is part of this release. If you choose to adopt the service, do it as a separate attended step: stop the foreground gateway, run `./poolhouse install --env-file|--wrapper ...`, then `./poolhouse status`
+- [ ] Production gateway: no change is part of this release. Adopting the background service is a separate attended decision; `OPERATIONS.md` documents the install forms
 - [ ] Optional attended coverage this run could not do: a real macOS logout/login or reboot with the LaunchAgent installed, and a Linux host reboot with lingering
