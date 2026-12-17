@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1063-cc2615c2-0bc8-41c6-909f-0bb55d5333cc",
+  "attempt_id": "0007",
+  "head_sha": "d657ddae85f6299beb599a22cdd1143f0bc2c544",
+  "kind": "verification",
+  "scope": "ci",
+  "verdict": "PASS",
+  "cycle": 1,
+  "details": "PR #1 marked ready after pr-wait-draft ok; ci-wait reported passed for d657ddae85f6299beb599a22cdd1143f0bc2c544 (CI workflow job ci: locked suite and demo). Cloudflare Workers Builds preview check fails (app check, not a repo workflow); noted in PR Known limitations for the operator."
+}
