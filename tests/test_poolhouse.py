@@ -1,14 +1,20 @@
 import asyncio
+import io
 import json
 import os
 import secrets
 import socket
 import sys
+import tempfile
 import unittest
+from contextlib import asynccontextmanager, redirect_stderr
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
 import uvicorn
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
 
 import demo
 import poolhouse
@@ -128,3 +134,292 @@ class TestSharing(unittest.IsolatedAsyncioTestCase):
                         headers={"Authorization": f"Bearer {value}"},
                     )
                     self.assertEqual(reply.status_code, expected)
+
+
+FIXTURE = Path(__file__).parent / "fixtures/audit_server.py"
+RESULT = "result-sentinel-5d1c"
+ERROR = "error-sentinel-77ab"
+FIELDS = ["time", "client", "route", "tool", "elapsed_ms", "outcome"]
+
+
+@asynccontextmanager
+async def connect(transport, route, token, **headers):
+    async with (
+        httpx.AsyncClient(
+            transport=transport,
+            headers={"Authorization": f"Bearer {token}", **headers},
+        ) as http,
+        streamable_http_client(
+            f"http://{poolhouse.AUTHORITY}/servers/{route}/mcp",
+            http_client=http,
+            terminate_on_close=False,
+        ) as (rx, tx, _),
+        ClientSession(rx, tx) as client,
+    ):
+        await client.initialize()
+        yield client
+
+
+def read_records(path):
+    lines = []
+    for suffix in (".2", ".1", ""):
+        file = Path(f"{path}{suffix}")
+        if file.exists():
+            lines += file.read_text().splitlines()
+    return [json.loads(line) for line in lines]
+
+
+class TestAudit(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.log = self.root / "audit/calls.log"
+        self.env = guest_passes()
+        self.servers = {
+            "tools": {
+                "command": sys.executable,
+                "args": [str(FIXTURE)],
+                "clients": ["builder"],
+            },
+        }
+
+    async def test_records_outcomes_without_content(self):
+        builder = self.env["POOLHOUSE_BUILDER"]
+        reviewer = self.env["POOLHOUSE_REVIEWER"]
+        stranger = secrets.token_hex(32)
+        argument = "argument-sentinel-31f0"
+        header = "header-sentinel-c2e9"
+        invented = "invented_sentinel_tool_9b4e"
+        self.servers["tools"]["args"].append(reviewer)
+        self.servers["shared"] = dict(self.servers["tools"], clients=["reviewer"])
+        self.servers["blocked"] = dict(self.servers["tools"], env=["ABSENT_SETTING"])
+        audit = poolhouse.AuditLog(self.log)
+        with patch.object(poolhouse, "CALL_TIMEOUT", 2):
+            async with (
+                asyncio.timeout(30),
+                poolhouse.gateway(self.servers, self.env, audit=audit) as app,
+            ):
+                transport = httpx.ASGITransport(app=app)
+                async with connect(
+                    transport, "tools", builder, x_sentinel=header
+                ) as client:
+                    listed = {tool.name for tool in (await client.list_tools()).tools}
+                    self.assertIn("leak_" + reviewer, listed)
+                    ok = await client.call_tool("ok", {"value": argument})
+                    self.assertIn(RESULT, ok.content[0].text)
+                    fail = await client.call_tool("fail", {"value": argument})
+                    self.assertIn(ERROR, fail.content[0].text)
+                    for name in (
+                        "slow",
+                        "busy",
+                        "leak_" + reviewer,
+                        reviewer,
+                        invented,
+                    ):
+                        await client.call_tool(name, {"value": argument})
+                async with httpx.AsyncClient(
+                    transport=transport, base_url="http://" + poolhouse.AUTHORITY
+                ) as http:
+                    for route, token, expected in [
+                        ("tools", reviewer, 401),
+                        ("tools", stranger, 401),
+                        ("tools", None, 401),
+                        ("blocked", builder, 503),
+                    ]:
+                        headers = {"Authorization": f"Bearer {token}"} if token else {}
+                        reply = await http.post(
+                            f"/servers/{route}/mcp", headers=headers
+                        )
+                        self.assertEqual(reply.status_code, expected)
+        records = read_records(self.log)
+        for record in records:
+            self.assertEqual(list(record), FIELDS)
+            self.assertRegex(record["time"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+            self.assertIs(type(record["elapsed_ms"]), int)
+        self.assertEqual(
+            [(r["client"], r["route"], r["tool"], r["outcome"]) for r in records],
+            [
+                ("builder", "tools", "ok", "success"),
+                ("builder", "tools", "fail", "failure"),
+                ("builder", "tools", "slow", "timeout"),
+                ("builder", "tools", "busy", "failure"),
+                ("builder", "tools", "unknown", "success"),
+                ("builder", "tools", "unknown", "failure"),
+                ("builder", "tools", "unknown", "failure"),
+                ("reviewer", "tools", None, "denied"),
+                (None, "tools", None, "denied"),
+                (None, "tools", None, "denied"),
+                ("builder", "blocked", None, "failure"),
+            ],
+        )
+        self.assertGreaterEqual(records[2]["elapsed_ms"], 2000)
+        text = "".join(
+            Path(f"{self.log}{suffix}").read_text()
+            for suffix in ("", ".1", ".2")
+            if Path(f"{self.log}{suffix}").exists()
+        )
+        for secret in (
+            builder,
+            reviewer,
+            stranger,
+            argument,
+            header,
+            invented,
+            RESULT,
+            ERROR,
+            "Timed out",
+            "Bearer",
+        ):
+            self.assertNotIn(secret, text)
+
+    async def exercise(self, audit):
+        """Call a tool, get denied, and use a second route; return statuses."""
+        builder = self.env["POOLHOUSE_BUILDER"]
+        self.servers["other"] = {
+            "command": sys.executable,
+            "args": [str(demo.ROOT / "examples/float.py")],
+            "clients": ["builder"],
+        }
+        async with (
+            asyncio.timeout(20),
+            poolhouse.gateway(self.servers, self.env, audit=audit) as app,
+        ):
+            transport = httpx.ASGITransport(app=app)
+            async with connect(transport, "tools", builder) as client:
+                ok = await client.call_tool("ok", {"value": "x"})
+            async with connect(transport, "other", builder) as client:
+                other = await client.call_tool("check_in", {"guest": "x"})
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://" + poolhouse.AUTHORITY
+            ) as http:
+                denied = await http.post("/servers/tools/mcp")
+        return ok.isError, other.isError, denied.status_code
+
+    async def test_write_failures_leave_calls_alone(self):
+        locked = self.root / "locked"
+        locked.mkdir(mode=0o500)
+        self.addCleanup(locked.chmod, 0o700)
+        target = self.root / "target"
+        target.write_text("kept\n")
+        link = self.root / "link.log"
+        link.symlink_to(target)
+        fifo = self.root / "fifo.log"
+        os.mkfifo(fifo)
+        for path, reader in [
+            (locked / "calls.log", False),
+            (link, False),
+            (fifo, False),
+            (fifo, True),
+        ]:
+            with self.subTest(path=path.name, reader=reader):
+                if reader:
+                    fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+                    self.addCleanup(os.close, fd)
+                audit = poolhouse.AuditLog(path)
+                with redirect_stderr(io.StringIO()) as errors:
+                    self.assertEqual(await self.exercise(audit), (False, False, 401))
+                self.assertEqual(audit.failures, 3)
+                self.assertEqual(
+                    errors.getvalue().count(
+                        "Poolhouse: audit log write failed; calls continue unrecorded.\n"
+                    ),
+                    1,
+                )
+                self.assertEqual(errors.getvalue().count("audit log"), 1)
+                if reader:
+                    try:
+                        self.assertEqual(os.read(fd, 100), b"")
+                    except BlockingIOError:
+                        pass
+        self.assertEqual(target.read_text(), "kept\n")
+        self.assertEqual(os.listdir(locked), [])
+
+    async def test_disabled_by_default(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.root)
+        with patch.dict(os.environ, {"HOME": str(self.root)}):
+            self.assertEqual(await self.exercise(None), (False, False, 401))
+        self.assertEqual(os.listdir(self.root), [])
+
+
+class TestAuditFile(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.log = self.root / "audit/calls.log"
+
+    def write(self, audit, start, stop):
+        for n in range(start, stop):
+            audit.record(
+                client="builder",
+                route="r",
+                tool=str(n),
+                elapsed_ms=n,
+                outcome="success",
+            )
+
+    def test_rotation_keeps_newest_within_bound(self):
+        audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
+        self.write(audit, 0, 40)
+        files = sorted(p.name for p in self.log.parent.iterdir())
+        self.assertEqual(files, ["calls.log", "calls.log.1", "calls.log.2"])
+        sizes = [Path(f"{self.log}{s}").stat().st_size for s in ("", ".1", ".2")]
+        self.assertTrue(all(0 < size <= 400 for size in sizes), sizes)
+        self.assertLessEqual(sum(sizes), 400 * 3)
+        tools = [int(r["tool"]) for r in read_records(self.log)]
+        self.assertEqual(tools, list(range(40 - len(tools), 40)))
+        active = [
+            json.loads(line)["tool"] for line in self.log.read_text().splitlines()
+        ]
+        self.assertEqual(active[-1], "39")
+        self.write(audit, 40, 41)
+        self.assertEqual(
+            json.loads(self.log.read_text().splitlines()[-1])["tool"], "40"
+        )
+        self.assertEqual(audit.failures, 0)
+        before = {s: Path(f"{self.log}{s}").read_bytes() for s in ("", ".1", ".2")}
+        with redirect_stderr(io.StringIO()):
+            audit.record(
+                client="builder",
+                route="r" * 500,
+                tool=None,
+                elapsed_ms=0,
+                outcome="success",
+            )
+        self.assertEqual(audit.failures, 1)
+        after = {s: Path(f"{self.log}{s}").read_bytes() for s in ("", ".1", ".2")}
+        self.assertEqual(before, after)
+
+    def test_files_stay_private(self):
+        audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
+        self.write(audit, 0, 1)
+        self.assertEqual(self.log.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.log.stat().st_mode & 0o777, 0o600)
+        self.log.chmod(0o644)
+        self.write(audit, 1, 2)
+        self.assertEqual(self.log.stat().st_mode & 0o777, 0o600)
+        backup = Path(f"{self.log}.1")
+        backup.write_text("{}\n")
+        backup.chmod(0o644)
+        self.write(audit, 2, 4)
+        self.assertEqual(Path(f"{self.log}.2").read_text(), "{}\n")
+        for suffix in ("", ".1", ".2"):
+            mode = Path(f"{self.log}{suffix}").stat().st_mode & 0o777
+            self.assertEqual(mode, 0o600, suffix)
+
+    def test_rotation_drops_unsafe_backups(self):
+        audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
+        target = self.root / "elsewhere"
+        target.write_text("kept\n")
+        self.write(audit, 0, 1)
+        Path(f"{self.log}.1").symlink_to(target)
+        self.write(audit, 1, 4)
+        self.assertFalse(Path(f"{self.log}.2").is_symlink())
+        self.assertEqual(target.read_text(), "kept\n")
+        Path(f"{self.log}.1").write_bytes(b"x" * 1000)
+        self.write(audit, 4, 7)
+        self.assertFalse(Path(f"{self.log}.2").exists())
+        self.assertEqual(len(read_records(self.log)), 4)
+        self.assertEqual(audit.failures, 0)

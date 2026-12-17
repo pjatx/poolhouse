@@ -100,12 +100,40 @@ class TestRegistry(unittest.TestCase):
                 expected,
             )
 
+    def test_audit_log_option_reaches_serve_and_install(self):
+        registry = self.home / "servers.json"
+        registry.write_text(self.example.read_text())
+        received = []
+
+        async def serve(entries, audit_log=None):
+            received.append(audit_log)
+
+        def main(*argv):
+            with patch.object(sys, "argv", ["poolhouse", *argv]):
+                management.main(poolhouse.validate, serve, poolhouse.AUTHORITY)
+
+        with (
+            patch.dict(os.environ, {"HOME": str(self.home)}),
+            patch.object(Path, "home", return_value=self.home),
+            patch.object(management, "check_port"),
+            patch.object(management, "service") as service,
+        ):
+            main("serve", str(registry))
+            main("serve", str(registry), "--audit-log", "~/audit/calls.log")
+            self.assertEqual(received, [None, self.home.resolve() / "audit/calls.log"])
+            self.path.parent.mkdir(parents=True)
+            self.path.write_text(self.example.read_text())
+            env = self.home / "service.env"
+            main("install", "--env-file", str(env), "--audit-log", "~/calls.log")
+            args = service.call_args.args[0]
+            self.assertEqual(args.audit_log, self.home.resolve() / "calls.log")
+
     @unittest.skipUnless(sys.platform == "darwin", "macOS login agent")
     def test_launch_agent_lifecycle(self):
         env = self.home / "service.env"
         env.write_text("")
         env.chmod(0o600)
-        args = SimpleNamespace(env_file=env, wrapper=None)
+        args = SimpleNamespace(env_file=env, wrapper=None, audit_log=None)
         label = management.LABEL
         domain = f"gui/{os.getuid()}"
         plist = self.home / "Library/LaunchAgents" / (label + ".plist")
@@ -167,7 +195,7 @@ class TestRecovery(unittest.IsolatedAsyncioTestCase):
             await finish.wait()
 
         old = poolhouse.Child(SimpleNamespace(handle_request=hold))
-        route = poolhouse.Route([b"test"], child=old)
+        route = poolhouse.Route({"test": b"test"}, child=old)
         app = poolhouse.make_app({"/servers/docs/mcp": route}, "rev")
         scope = {
             "type": "http", "method": "POST", "path": "/servers/docs/mcp",

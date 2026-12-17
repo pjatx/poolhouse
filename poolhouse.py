@@ -1,16 +1,23 @@
 """One local stdio child per named route, shared over loopback HTTP."""
 
 import asyncio
+import contextvars
 import hmac
+import json
 import logging
 import os
 import re
+import stat
+import sys
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
+from itertools import pairwise
+from pathlib import Path
 
 import anyio
+import httpx
 import uvicorn
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -26,6 +33,7 @@ from management import main, revision
 HOST = "127.0.0.1"
 PORT = 18790
 AUTHORITY = f"{HOST}:{PORT}"
+CALL_TIMEOUT = 60
 
 
 def validate(servers):
@@ -83,11 +91,11 @@ def prepare(servers, environ, *, blocked=None):
         missing.extend(
             "POOLHOUSE_" + c.upper() for c in entry["clients"] if c in invalid
         )
-        grants = [
-            f"Bearer {tokens[c]}".encode("ascii")
+        grants = {
+            c: f"Bearer {tokens[c]}".encode("ascii")
             for c in entry["clients"]
             if c not in invalid
-        ]
+        }
         if missing:
             if blocked is None:
                 raise ValueError(f"Set {missing[0]} before starting {name}")
@@ -101,14 +109,112 @@ def prepare(servers, environ, *, blocked=None):
     return plans
 
 
+@dataclass
+class Call:
+    passes: frozenset = frozenset()
+    tool: str | None = None
+    outcome: str | None = None
+
+
+CALL = contextvars.ContextVar("call")
+
+
 class WatchedSession(ClientSession):
-    """Notify the supervisor when the SDK stops reading the child's output."""
+    """Notify the supervisor when the SDK stops reading the child's output.
+
+    Also note each tool call's name and outcome for the audit log. A name is kept
+    only if the child itself listed it and it contains no client pass.
+    """
 
     async def _receive_loop(self):
         try:
             await super()._receive_loop()
         finally:
             self.closed.set()
+
+    async def list_tools(self, *args, **kwargs):
+        result = await super().list_tools(*args, **kwargs)
+        self.tools.update(tool.name for tool in result.tools)
+        return result
+
+    async def call_tool(self, name, *args, **kwargs):
+        call = CALL.get(Call())
+        call.outcome = "failure"
+        kwargs.setdefault("read_timeout_seconds", timedelta(seconds=CALL_TIMEOUT))
+        try:
+            result = await super().call_tool(name, *args, **kwargs)
+            if not result.isError:
+                call.outcome = "success"
+            return result
+        except McpError as error:
+            local = error.__cause__ or error.__context__
+            if error.error.code == httpx.codes.REQUEST_TIMEOUT and isinstance(
+                local, TimeoutError
+            ):
+                call.outcome = "timeout"
+            raise
+        finally:
+            trusted = name in self.tools and not any(p in name for p in call.passes)
+            call.tool = name if trusted else "unknown"
+
+
+class AuditLog:
+    """Append call outcomes as JSON lines to a private, size-bounded file."""
+
+    def __init__(self, path, max_bytes=1_048_576, backups=2):
+        self.path = Path(path)
+        self.max_bytes = max_bytes
+        self.backups = backups
+        self.failures = 0
+
+    def open(self):
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+        fd = os.open(self.path, flags, 0o600)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            os.close(fd)
+            raise OSError("Not a regular file")
+        os.fchmod(fd, 0o600)
+        return fd, info.st_size
+
+    def rotate(self):
+        names = [self.path, *(f"{self.path}.{n}" for n in range(1, self.backups + 1))]
+        for older, newer in reversed(list(pairwise(names))):
+            if os.path.lexists(older):
+                os.replace(older, newer)
+        for name in names[1:]:
+            if os.path.lexists(name):
+                info = os.lstat(name)
+                if not stat.S_ISREG(info.st_mode) or info.st_size > self.max_bytes:
+                    os.unlink(name)
+                else:
+                    os.chmod(name, 0o600)
+
+    def record(self, **fields):
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        line = (json.dumps({"time": stamp, **fields}) + "\n").encode()
+        try:
+            if len(line) > self.max_bytes:
+                raise OSError("Record too long")
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd, size = self.open()
+            try:
+                if size and size + len(line) > self.max_bytes:
+                    os.close(fd)
+                    fd = None
+                    self.rotate()
+                    fd, _ = self.open()
+                os.write(fd, line)
+            finally:
+                if fd is not None:
+                    os.close(fd)
+        except OSError:
+            self.failures += 1
+            if self.failures == 1:
+                print(
+                    "Poolhouse: audit log write failed; calls continue unrecorded.",
+                    file=sys.stderr,
+                )
 
 
 @dataclass
@@ -119,7 +225,7 @@ class Child:
 
 @dataclass
 class Route:
-    grants: list[bytes]
+    grants: dict[str, bytes]
     state: str = "starting"
     child: Child | None = None
     restarts: int = 0
@@ -152,6 +258,7 @@ async def supervise(process, route, errors, *, retry_base=2, retry_limit=60):
                     reader, writer, read_timeout_seconds=timedelta(seconds=60)
                 )
                 session.closed = asyncio.Event()
+                session.tools = set()
                 async with session as client:
                     proxy = await asyncio.wait_for(
                         create_proxy_server(client), timeout=30
@@ -197,8 +304,15 @@ async def supervise(process, route, errors, *, retry_base=2, retry_limit=60):
         delay = min(retry_limit, delay * 2)
 
 
-def make_app(routes, registry_revision):
+def make_app(routes, registry_revision, audit=None):
+    everyone = [pair for route in routes.values() for pair in route.grants.items()]
+    passes = frozenset(g.removeprefix(b"Bearer ").decode() for _, g in everyone)
+
+    def owner(presented, grants):
+        return next((c for c, g in grants if hmac.compare_digest(presented, g)), None)
+
     async def app(scope, receive, send):
+        started = time.monotonic()
         headers = Headers(scope=scope)
         path = scope["path"]
         if headers.getlist("host") != [AUTHORITY] or "origin" in headers:
@@ -225,28 +339,46 @@ def make_app(routes, registry_revision):
             status = 405
         else:
             route = routes[path]
+
+            def note(client, tool, outcome):
+                if audit:
+                    elapsed = int((time.monotonic() - started) * 1000)
+                    audit.record(
+                        client=client,
+                        route=path.split("/")[2],
+                        tool=tool,
+                        elapsed_ms=elapsed,
+                        outcome=outcome,
+                    )
+
             auth = headers.getlist("authorization")
-            if len(auth) != 1 or not any(
-                hmac.compare_digest(auth[0].encode("latin-1"), grant)
-                for grant in route.grants
-            ):
+            presented = auth[0].encode("latin-1") if len(auth) == 1 else b""
+            client = owner(presented, route.grants.items())
+            if client is None:
                 status = 401
+                note(owner(presented, everyone), None, "denied")
             elif (child := route.child) is None:
                 status = 503
+                note(client, None, "failure")
             else:
                 child.active += 1
+                call = Call(passes)
+                token = CALL.set(call)
                 try:
                     await child.manager.handle_request(scope, receive, send)
                     return
                 finally:
+                    CALL.reset(token)
                     child.active -= 1
+                    if call.tool:
+                        note(client, call.tool, call.outcome)
         await Response(status_code=status)(scope, receive, send)
 
     return app
 
 
 @asynccontextmanager
-async def gateway(servers, environ, *, wait_ready=True):
+async def gateway(servers, environ, *, wait_ready=True, audit=None):
     routes = {}
     plans = prepare(servers, environ, blocked=routes) if servers else {}
     for blocked in routes.values():
@@ -262,14 +394,15 @@ async def gateway(servers, environ, *, wait_ready=True):
         try:
             if wait_ready:
                 await asyncio.gather(*(route.ready.wait() for route in routes.values()))
-            yield make_app(routes, revision(servers))
+            yield make_app(routes, revision(servers), audit)
         finally:
             for task in tasks:
                 task.cancel()
 
 
-async def serve(servers):
-    async with gateway(servers, os.environ, wait_ready=False) as app:
+async def serve(servers, audit_log=None):
+    audit = AuditLog(audit_log) if audit_log else None
+    async with gateway(servers, os.environ, wait_ready=False, audit=audit) as app:
         config = uvicorn.Config(
             app,
             host=HOST,

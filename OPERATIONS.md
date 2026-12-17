@@ -120,6 +120,34 @@ To remove a server, disconnect its URL in the clients. Then remove its registry 
 
 To add tools to an existing server, change that server's own configuration or implementation. Restart the gateway and refresh the tool list in your clients. A pass covers the whole server. Use separate entries for different access levels.
 
+## Audit log (optional)
+
+Poolhouse keeps no record of calls unless you ask it to. To append one line per call outcome to a local file, add `--audit-log` to the foreground command or the installer.
+
+```sh
+./poolhouse serve --audit-log ~/.local/state/poolhouse/calls.log
+./poolhouse install --env-file ~/.config/poolhouse/service.env --audit-log ~/.local/state/poolhouse/calls.log
+```
+
+The path is made absolute when you run the command. The installer saves it in the service's start command, so reinstall to change or remove it. Without the option, no file is created.
+
+Each line is a JSON object with exactly these fields.
+
+```json
+{"time": "2026-12-17T22:00:00Z", "client": "builder", "route": "custom", "tool": "check_in", "elapsed_ms": 12, "outcome": "success"}
+```
+
+- `time` is UTC to the second. `route` is the server name from the URL. `elapsed_ms` runs from request arrival to the end of the response.
+- `client` is the client whose pass was accepted. For a denial it names the client that owns the presented pass, if any, and is otherwise `null`.
+- `tool` is the called tool's name only if that server listed the name itself and the name contains no client pass. Other names are recorded as `"unknown"`. It is `null` when no tool was called.
+- `outcome` is `success`, `denied` (a missing pass or one not allowed on that server, HTTP 401), `timeout` (no reply from the server within 60 seconds) or `failure` (the tool reported an error, the call failed, or the server was unavailable with HTTP 503).
+
+Only tool calls, denials and calls to unavailable servers are recorded. Session setup, tool listings, `/healthz` and requests rejected with 403, 404 or 405 are not. **Arguments, results, headers, passes, request and response bodies, server output and error text are never written.**
+
+The file and up to two rotated copies (`calls.log.1`, `calls.log.2`) each hold at most 1 MiB, so the log never takes more than 3 MiB. When the active file would exceed that size, the oldest copy is dropped and a fresh file is started. A single record larger than the limit is skipped. The files are readable only by you (`0600`), including any older copy whose permissions were wider. A missing directory is created as `0700`. The log path must be a regular file. Poolhouse refuses symlinks, pipes and devices there.
+
+**Logging never blocks or changes a call.** If a line can't be written, for example because the directory is read-only, the disk is full or the path is a symlink, the call proceeds as usual. The gateway prints one warning to its error output, `Poolhouse: audit log write failed; calls continue unrecorded.`, and keeps trying on later calls without repeating the warning.
+
 ## What happens on failure?
 
 | Event | What happens |
@@ -129,6 +157,7 @@ To add tools to an existing server, change that server's own configuration or im
 | A tool call is in progress during a restart | It may fail. Poolhouse doesn't replay it. Check whether a write landed before retrying. |
 | The gateway exits while installed | Linux systemd waits 30 seconds before relaunching it. macOS launchd throttles repeated starts to 30-second intervals. On each start it reloads the saved registry and startup environment and starts a fresh copy of each configured server. |
 | You stop the service | `./poolhouse stop` stops it until you run `./poolhouse start` or the next user manager startup. With Linux lingering, logging out and back in can leave it stopped. |
+| The audit log can't be written | Calls continue normally and go unrecorded. The gateway prints one warning. Check the path, its permissions and free disk space, then restart to see a fresh warning if the problem persists. |
 | You want to disable automatic startup | `./poolhouse uninstall` removes the user service. The registry, credentials and client settings remain yours. |
 
 The loopback-only `GET /healthz` endpoint reports server names, states, restart counts and a registry fingerprint. Other processes on the same machine can read it. Use this on a computer you trust. Poolhouse forwards tool requests only to a server allowed for the presented pass.
