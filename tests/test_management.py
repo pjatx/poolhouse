@@ -125,9 +125,13 @@ class TestRegistry(unittest.TestCase):
             patch.object(Path, "home", return_value=self.home),
             patch.object(management, "launchctl") as launch,
             patch.object(management, "check_port"),
-            redirect_stdout(io.StringIO()),
+            redirect_stdout(io.StringIO()) as output,
         ):
             run("install", False)
+            self.assertIn(
+                "Login service loaded. Check ./poolhouse status for server readiness.",
+                output.getvalue(),
+            )
             launch.assert_called_with("bootstrap", domain, str(plist))
             data = plistlib.loads(plist.read_bytes())
             self.assertTrue(data["KeepAlive"] and data["RunAtLoad"])
@@ -469,19 +473,22 @@ class TestInstances(unittest.TestCase):
     def test_occupied_port_refuses_serve_and_install(self):
         self.write(management.registry_path("x"))
         before = self.files()
-        with socket.socket() as holder:
-            holder.bind(("127.0.0.1", 0))
-            holder.listen()
-            port = holder.getsockname()[1]
-            for platform in ("darwin", "linux"):
-                with patch.object(management.sys, "platform", platform):
-                    for action in (["serve"], ["install", "--wrapper", self.wrapper]):
-                        with self.subTest(platform=platform, action=action):
-                            code, output = self.cli(
-                                "--instance", "x", "--port", port, *action
-                            )
-                            self.assertEqual(code, 1)
-                            self.assertIn("already in use", output)
+        # A wildcard listener also takes loopback connections. On macOS a
+        # reusable bind on 127.0.0.1 succeeds beside it, so it needs its own case.
+        for host in ("127.0.0.1", "0.0.0.0"):
+            with socket.socket() as holder:
+                holder.bind((host, 0))
+                holder.listen()
+                port = holder.getsockname()[1]
+                for platform in ("darwin", "linux"):
+                    with patch.object(management.sys, "platform", platform):
+                        for action in (["serve"], ["install", "--wrapper", self.wrapper]):
+                            with self.subTest(host=host, platform=platform, action=action):
+                                code, output = self.cli(
+                                    "--instance", "x", "--port", port, *action
+                                )
+                                self.assertEqual(code, 1)
+                                self.assertIn("already in use", output)
         self.assertEqual(self.files(), before)
         self.launch.assert_not_called()
         self.ctl.assert_not_called()
@@ -630,17 +637,21 @@ class TestInstanceServices(unittest.TestCase):
         options = ["--instance", name] + (["--port", port] if port else [])
         return cli(*options, *argv)
 
+    def ready(self, name):
+        return f"Check ./poolhouse --instance {name} --port {self.ports[name]} status for server readiness."
+
     def install(self, name):
         code, output = self.run_cli(
             name, "install", "--wrapper", self.wrapper, port=self.ports[name]
         )
         self.assertEqual(code, 0, output)
+        self.assertIn(self.ready(name), output)
 
     def mutations(self):
         return [c for c in self.calls if c[0] not in ("print", "show")]
 
-    def listener(self, payload):
-        server = ThreadingHTTPServer(("127.0.0.1", self.ports["a"]), Health)
+    def listener(self, payload, host="127.0.0.1"):
+        server = ThreadingHTTPServer((host, self.ports["a"]), Health)
         server.payload = payload
         thread = threading.Thread(
             target=server.serve_forever, args=(0.05,), daemon=True
@@ -702,27 +713,54 @@ class TestInstanceServices(unittest.TestCase):
                     {"service": "poolhouse", "servers": {}},
                     {"service": "poolhouse", "instance": "b", "servers": {}},
                 )
-                for payload in foreign:
-                    close = self.listener(payload)
+                listeners = [(payload, "127.0.0.1") for payload in foreign]
+                listeners.append((None, "0.0.0.0"))
+                for payload, host in listeners:
+                    close = self.listener(payload, host)
                     try:
                         for action in ("start", "restart"):
                             code, output = self.run_cli("a", action)
-                            self.assertEqual(code, 1, (payload, action))
+                            self.assertEqual(code, 1, (payload, host, action))
                             self.assertIn("already in use", output)
                     finally:
                         close()
                 self.assertEqual(self.mutations(), [])
                 self.assertNotIn(management.label("a"), self.loaded)
                 self.assertEqual(self.file(platform, "a").read_bytes(), installed)
+                # Its own gateway may hold the port. Restart a stopped service,
+                # then restart it again while loaded.
                 close = self.listener({"service": "poolhouse", "instance": "a", "servers": {}})
                 try:
-                    code, output = self.run_cli("a", "restart")
+                    first = self.run_cli("a", "restart")
+                    started = self.mutations()[-1]
+                    second = self.run_cli("a", "restart")
                 finally:
                     close()
-                self.assertEqual(code, 0, output)
-                started = ("bootstrap" if platform == "darwin" else "restart")
-                self.assertEqual(self.mutations()[-1][0], started)
+                for code, output in (first, second):
+                    self.assertEqual(code, 0, output)
+                    self.assertIn(self.ready("a"), output)
+                if platform == "darwin":
+                    self.assertEqual(started[0], "bootstrap")
+                    self.assertEqual(
+                        self.mutations()[-1][:2], ("kickstart", "-k")
+                    )
+                else:
+                    self.assertEqual(started[0], "restart")
+                    self.assertEqual(self.mutations()[-1][0], "restart")
                 self.assertEqual(self.run_cli("a", "uninstall")[0], 0)
+
+    def test_unit_with_a_unicode_line_separator_in_a_path(self):
+        # str.splitlines() breaks on U+2028. systemd and the unit reader must not.
+        self.wrapper = self.home / "wrapper\u2028test"
+        self.wrapper.touch(mode=0o700)
+        with patch.object(management.sys, "platform", "linux"):
+            self.install("a")
+            self.assertIn(
+                str(self.wrapper.resolve()), self.file("linux", "a").read_text()
+            )
+            code, output = self.run_cli("a", "uninstall")
+        self.assertEqual(code, 0, output)
+        self.assertFalse(self.file("linux", "a").exists())
 
 
 class TestSideBySide(unittest.IsolatedAsyncioTestCase):

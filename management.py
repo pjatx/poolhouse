@@ -275,14 +275,21 @@ def launchctl(*args, check=True):
 
 def check_port(authority):
     host, port = authority.split(":")
+    in_use = ValueError(f"{authority} is already in use. No running service was changed.")
+    # A wildcard listener accepts loopback connections, yet on macOS a reusable
+    # bind to the loopback address still succeeds beside it. Try to connect first.
+    try:
+        socket.create_connection((host, int(port)), timeout=0.5).close()
+    except OSError:
+        pass
+    else:
+        raise in_use
     with socket.socket() as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind((host, int(port)))
         except OSError as exc:
-            raise ValueError(
-                f"{authority} is already in use. No running service was changed."
-            ) from exc
+            raise in_use from exc
 
 
 def unit_text(value):
@@ -399,7 +406,9 @@ def linux_service(args, registry, authority):
     else:
         if path.is_symlink() or not path.is_file():
             raise ValueError("No managed systemd user service installed")
-        lines = path.read_text(encoding="utf-8").splitlines()
+        # Split on newlines only. str.splitlines() also breaks on characters
+        # such as U+2028, which can appear inside a quoted path argument.
+        lines = path.read_text(encoding="utf-8").split("\n")
         if (
             "Description=Poolhouse local MCP gateway" not in lines
             or f"WorkingDirectory={unit_text(str(ROOT))}" not in lines
@@ -424,7 +433,8 @@ def linux_service(args, registry, authority):
             return
         check_start(authority, instance)
         systemctl(action, name)
-    print("User service started. Check ./poolhouse status for server readiness.")
+    ready = prefix(instance, int(authority.rsplit(":", 1)[1]))
+    print(f"User service started. Check {ready} status for server readiness.")
 
 
 def check_fragment(path, name=UNIT):
@@ -487,7 +497,8 @@ def service(args, registry, authority):
             launchctl("bootstrap", domain, str(plist))
         elif action == "restart":
             launchctl("kickstart", "-k", target)
-    print("Login service loaded. Check ./poolhouse status for server readiness.")
+    ready = prefix(instance, int(authority.rsplit(":", 1)[1]))
+    print(f"Login service loaded. Check {ready} status for server readiness.")
 
 
 def main(validate, serve, authority):
