@@ -67,10 +67,38 @@ attended.
    is untouched, and how to remove a second instance (`uninstall`, then delete its
    registry directory).
 
-Keep it simple (D-0719): no stored per-instance port file, no instance listing
-command, no migration. A user who forgets `--port` on a named instance's command
-addresses port 18790; `status` then reports the default gateway or nothing. This is
-documented, not guarded.
+10. **Installed port is the service's port (PL-1).** For `start`, `restart`, `stop` and
+   `uninstall`, the port comes from the selected instance's installed plist or unit
+   (`--port N` in its recorded command; a definition without it, including every
+   legacy default install, means 18790). An explicit `--port` that differs from the
+   installed port exits 1 before any mutation. Before `start` or `restart`, probe the
+   installed port: if it is free, proceed; if it is occupied, proceed only when the
+   listener's `/healthz` identifies as this same instance (a running service being
+   restarted keeps today's behaviour), otherwise refuse with no service change.
+11. **Instance identity in health and status (PL-2).** A named instance's `/healthz`
+    adds `"instance": "NAME"`; the default instance keeps today's response shape (no
+    `instance` key). `status` for a named instance requires that exact value, and the
+    default `status` requires the key to be absent, before it trusts the registry
+    revision; otherwise it prints "A different Poolhouse instance is listening on
+    AUTHORITY." and exits 1. So a wrong instance fails even with identical registries.
+12. **Global option parsing (PL-3).** `main()` consumes leading `--instance NAME`,
+    `--instance=NAME`, `--port PORT` and `--port=PORT` (either order, each at most once)
+    and validates them, then applies the existing implicit-`serve` rewrite at the
+    command position. So `./poolhouse --instance b --port 18881 path.json`,
+    `./poolhouse --port 18881 --instance serve list` (instance named `serve`) and the
+    legacy `./poolhouse path.json` all work, and the generated service command parses.
+13. **Authority resolved at call time (PL-4).** `gateway()`, `make_app()`,
+    `supervise()` and `serve()` take `authority=None` and resolve it as
+    `authority or AUTHORITY` when called, so tests that patch `poolhouse.AUTHORITY`
+    keep working. The one resolved value feeds the bind, the banner, the Host check and
+    the MCP `allowed_hosts`. Existing positional entry points used by tests
+    (`management.service(args, registry, authority)`, `onboarding.render/choose`) keep
+    working.
+
+Keep it simple (D-0719): no stored per-instance port file beyond the installed service
+definition, no instance listing command, no migration. A user who forgets `--port` on
+a named instance's `status`, `list` or `config` addresses port 18790; `status` then
+fails with the wrong-instance message (item 11).
 
 ## Task T1: instance and port selection (heavy)
 
@@ -89,6 +117,18 @@ systemctl call in unit tests):
   launchctl or systemctl call (mocked).
 - An occupied port (a test socket bound to it) refuses `serve` and `install` without
   writing a plist or unit and without any service-manager call.
+- Global option parsing: both option orders, `=` forms, an instance named `serve`, the
+  legacy positional serve form with and without options, and the generated service
+  command all parse to the intended command, registry and authority (PL-3).
+- `status` of a named instance fails against a gateway of another instance (or the
+  default) even when both registries are identical; the default `status` still
+  accepts the legacy health shape (PL-2).
+- start/restart use the installed port: a conflicting `--port` is refused; an
+  occupied installed port held by a foreign listener is refused with the service left
+  stopped and its file intact; a port held by the same instance's own gateway allows
+  restart (PL-1).
+- The existing `tests/test_poolhouse.py` loopback test that patches
+  `poolhouse.AUTHORITY` passes unchanged (PL-4).
 - Two real gateways side by side: two `poolhouse.py --instance X --port P serve`
   subprocesses from a temporary `HOME`, each with its own synthetic registry of the
   bundled check-in server and its own random passes. For each instance: CLI `status`
@@ -113,12 +153,17 @@ and free test ports.
   `config` URL, a cross-Host request (403) and a same-Host request, and a tool call's
   child PID.
 - **P2 (macOS launchd, real).** Install both disposable instances (random
-  `verify-<hex>` names, checked absent first) from the temp `HOME` with a synthetic
-  env file. Stop, start, restart and finally uninstall instance A, recording after
-  each step instance B's gateway PID, plist SHA-256, registry SHA-256 and a tool-call
-  result; all unchanged. Then: an invalid port and an occupied port are refused for
-  install and start, with both plists, both launchd targets and B's PID unchanged.
-  Finally uninstall B; both labels are absent.
+  `verify-<hex>` names, checked absent first) from the temp `HOME` with a disposable
+  wrapper that sets the temporary `HOME` and synthetic passes explicitly (the
+  LaunchAgent does not inherit the invoking shell's `HOME`). Stop A (verify A's port
+  is free and A's plist kept), then, with A stopped and B serving, hold A's port with
+  a listening socket: `start` of A is refused, A stays stopped with its plist intact,
+  B keeps its PID, files and route. Release the port. A conflicting `--port` on
+  `start` of A is refused. An occupied-port `install` is checked with a fresh third
+  identity (no plist written). An invalid port is refused. Then start A (new PID,
+  tool call OK), restart A (PID changes), and uninstall A (label gone, plist gone,
+  port free). After every step record B's gateway PID, plist and registry SHA-256 and
+  a tool-call result; all unchanged. Finally uninstall B; both labels are absent.
 - **P2 (Linux systemd).** Covered by the mocked unit tests; a disposable container run
   is added only if Docker with systemd is available on the host, otherwise recorded as
   not exercised.
@@ -140,3 +185,11 @@ Evidence: `plans/DEV-1062-e06108ca91ef/verification.md` (temporary paths written
 - Default behaviour, paths, names and generated service files are unchanged.
 
 ## Carried findings
+
+Applied plan-review corrections (must-pass in code review, integration review and
+their reverifications):
+
+Critical PL-1: Preflight the installed service port and prove refusal while the service is stopped.
+Critical PL-2: Verify named instance identity in health and status.
+Critical PL-3: Parse leading global options before dispatching the legacy registry path.
+Critical PL-4: Resolve omitted authorities at call time to preserve the locked loopback test.
