@@ -83,16 +83,20 @@ def prepare(servers, environ, *, blocked=None):
         missing.extend(
             "POOLHOUSE_" + c.upper() for c in entry["clients"] if c in invalid
         )
+        grants = [
+            f"Bearer {tokens[c]}".encode("ascii")
+            for c in entry["clients"]
+            if c not in invalid
+        ]
         if missing:
             if blocked is None:
                 raise ValueError(f"Set {missing[0]} before starting {name}")
-            blocked[f"/servers/{name}/mcp"] = Route([], state="check environment")
+            blocked[f"/servers/{name}/mcp"] = Route(grants, state="check environment")
             continue
         env = {key: environ[key] for key in entry.get("env", [])}
         process = StdioServerParameters(
             command=entry["command"], args=entry.get("args", []), env=env
         )
-        grants = [f"Bearer {tokens[c]}".encode("ascii") for c in entry["clients"]]
         plans[f"/servers/{name}/mcp"] = process, grants
     return plans
 

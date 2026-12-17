@@ -57,7 +57,7 @@ Stop any foreground gateway first. Run the installer as the account that runs yo
 A background service needs its environment on every launch. Shell exports alone won't survive a reboot. Pick one of these options.
 
 - **Secret manager.** Provide an executable wrapper that supplies the environment using your manager and ends by running the supplied command with `exec "$@"`. Run `./poolhouse install --wrapper /absolute/path/to/your-wrapper`.
-- **Private environment file.** Use your existing secret manager to provision a file outside the checkout with one `NAME=value` entry per required variable. Keep the file readable only by you. Then run the following commands.
+- **Private environment file.** Use your existing secret manager to provision a file outside the checkout with one `NAME=value` entry per required variable. Keep the file readable only by you. Values already set in the service manager's own environment take precedence over the file, so keep the passes and upstream variables only in this file, or use a wrapper. Then run the following commands.
 
 ```sh
 chmod 600 ~/.config/poolhouse/service.env
