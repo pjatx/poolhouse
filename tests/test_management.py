@@ -9,8 +9,15 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
-from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
+from contextlib import (
+    ExitStack,
+    contextmanager,
+    nullcontext,
+    redirect_stderr,
+    redirect_stdout,
+)
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -73,7 +80,7 @@ class TestRegistry(unittest.TestCase):
                 200, request=httpx.Request("GET", "http://localhost"), json=payload
             )
             with (
-                patch.object(httpx, "get", return_value=response),
+                patch.object(httpx, "stream", return_value=nullcontext(response)),
                 redirect_stdout(io.StringIO()),
             ):
                 return management.status(poolhouse.AUTHORITY, {"docs": {}})
@@ -557,7 +564,7 @@ class TestStatusIdentity(unittest.TestCase):
             200, request=httpx.Request("GET", "http://localhost"), json=payload
         )
         with (
-            patch.object(httpx, "get", return_value=response),
+            patch.object(httpx, "stream", return_value=nullcontext(response)),
             redirect_stdout(io.StringIO()) as output,
         ):
             code = management.status("127.0.0.1:18791", entries, instance)
@@ -604,6 +611,26 @@ class Health(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class Stream(BaseHTTPRequestHandler):
+    """A foreign app whose catch-all route keeps sending bytes."""
+
+    def do_GET(self):
+        content_type, delay = self.server.payload
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.end_headers()
+        try:
+            for _ in range(2000):
+                self.wfile.write(b"data: tick\n\n" * (1 if delay else 1000))
+                self.wfile.flush()
+                time.sleep(delay)
+        except OSError:
+            pass
 
     def log_message(self, *args):
         pass
@@ -680,8 +707,8 @@ class TestInstanceServices(unittest.TestCase):
     def mutations(self):
         return [c for c in self.calls if c[0] not in ("print", "show")]
 
-    def listener(self, payload, host="127.0.0.1"):
-        server = ThreadingHTTPServer((host, self.ports["a"]), Health)
+    def listener(self, payload, host="127.0.0.1", handler=Health):
+        server = ThreadingHTTPServer((host, self.ports["a"]), handler)
         server.payload = payload
         thread = threading.Thread(
             target=server.serve_forever, args=(0.05,), daemon=True
@@ -783,6 +810,42 @@ class TestInstanceServices(unittest.TestCase):
                 else:
                     self.assertEqual(started[0], "restart")
                     self.assertEqual(self.mutations()[-1][0], "restart")
+                self.assertEqual(self.run_cli("a", "uninstall")[0], 0)
+
+    def test_streaming_listener_on_the_installed_port_is_refused_quickly(self):
+        # An event stream is refused from its headers, a JSON flood by the size cap
+        # and a JSON trickle by the total deadline (shortened here to keep it fast).
+        streams = (
+            ("text/event-stream", 0.05, 2),
+            ("application/json", 0, 2),
+            ("application/json", 0.05, 0.3),
+        )
+        for platform in ("darwin", "linux"):
+            with (
+                self.subTest(platform=platform),
+                patch.object(management.sys, "platform", platform),
+            ):
+                self.install("a")
+                self.assertEqual(self.run_cli("a", "stop")[0], 0)
+                installed = self.file(platform, "a").read_bytes()
+                self.calls.clear()
+                for content_type, delay, deadline in streams:
+                    close = self.listener((content_type, delay), handler=Stream)
+                    try:
+                        with patch.object(management, "HEALTH_DEADLINE", deadline):
+                            for action in ("start", "restart"):
+                                began = time.monotonic()
+                                code, output = self.run_cli("a", action)
+                                elapsed = time.monotonic() - began
+                                case = (content_type, delay, action)
+                                self.assertEqual(code, 1, case)
+                                self.assertIn("already in use", output)
+                                self.assertLess(elapsed, 1.5, case)
+                    finally:
+                        close()
+                self.assertEqual(self.mutations(), [])
+                self.assertNotIn(management.label("a"), self.loaded)
+                self.assertEqual(self.file(platform, "a").read_bytes(), installed)
                 self.assertEqual(self.run_cli("a", "uninstall")[0], 0)
 
     def test_unit_with_a_unicode_line_separator_in_a_path(self):

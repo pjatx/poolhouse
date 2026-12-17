@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import httpx
@@ -21,6 +22,8 @@ ROOT = Path(__file__).resolve().parent
 LABEL = "wtf.poolhouse.gateway"
 UNIT = "poolhouse.service"
 DEFAULT_PORT = 18790
+HEALTH_DEADLINE = 2
+HEALTH_LIMIT = 64 * 1024
 COMMANDS = (
     "init",
     "config",
@@ -163,9 +166,21 @@ def revision(entries):
 
 
 def health(authority):
-    response = httpx.get(f"http://{authority}/healthz", timeout=2, trust_env=False)
-    response.raise_for_status()
-    return response.json()
+    """Read a JSON /healthz within a total deadline and size cap, or raise."""
+    end = time.monotonic() + HEALTH_DEADLINE
+    url = f"http://{authority}/healthz"
+    with httpx.stream("GET", url, timeout=HEALTH_DEADLINE, trust_env=False) as response:
+        response.raise_for_status()
+        if response.headers.get("content-type", "").split(";")[0].strip() != "application/json":
+            raise ValueError("Health response is not JSON")
+        body = b""
+        for chunk in response.iter_bytes():
+            body += chunk
+            if len(body) > HEALTH_LIMIT:
+                raise ValueError("Health response is too large")
+            if time.monotonic() > end:
+                raise ValueError("Health response is too slow")
+    return json.loads(body)
 
 
 def same_instance(data, instance):

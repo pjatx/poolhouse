@@ -21,7 +21,7 @@ Two `./poolhouse --instance <name> --port <port> serve` processes ran side by si
 
 | Step | Observation | Result |
 | --- | --- | --- |
-| setup | disposable instances A,B,C with random suffix; ports A=49300 B=49301 C=49302; labels checked absent; live 18790 listener pid(s) ['1174'] | PASS |
+| setup | disposable instances A,B,C with random suffix; ports A=49300 B=49301 C=49302; labels checked absent; live 18790 listener present | PASS |
 | add to A registry | exit 0; registry at $TMP_HOME/.config/poolhouse/instances/<name>/servers.json exists=True | PASS |
 | add to B registry | exit 0; registry at $TMP_HOME/.config/poolhouse/instances/<name>/servers.json exists=True | PASS |
 | default registry untouched | $TMP_HOME/.config/poolhouse/servers.json exists=False | PASS |
@@ -81,7 +81,7 @@ serving, before A was uninstalled.
 | P2 uninstall A | exit 0; 'Removed login service. Kept registry and environment files.'; A not loaded; A plist exists=False; A registry kept=True; port A free=True | PASS |
 | after uninstall A: B intact | {"gateway_pid": 36944, "plist": "0bf90ad3f3a345d3", "registry": "f2f07dce854e2580", "child": 37459} | PASS |
 | cleanup uninstall B | exit 0; not loaded; plist exists=False | PASS |
-| live gateway untouched | 18790 listener pid(s) before ['1174'], after ['1174'] | PASS |
+| live gateway untouched | live 18790 listener present; same PID before and after | PASS |
 | no disposable labels left | labels with suffix present: False | PASS |
 
 ### Linux systemd (disposable container)
