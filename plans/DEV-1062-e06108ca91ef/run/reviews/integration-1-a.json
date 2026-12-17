@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1062-6e188f56-e2ec-4de8-a9a1-e06108ca91ef",
+  "attempt_id": "0001",
+  "head_sha": "5f61bcef146d74df0f8a49b46f6f394303f283c3",
+  "kind": "review",
+  "scope": "integration",
+  "cycle": 1,
+  "verdict": "FAIL",
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 2,
+  "critical": 1,
+  "source": "reviews/integration-1-a.md",
+  "finding_titles": [
+    "Verification evidence discloses the live gateway PID",
+    "A streaming listener can hang start and restart before port refusal"
+  ],
+  "finding_severities": [
+    {
+      "title": "Verification evidence discloses the live gateway PID",
+      "severity": "critical"
+    },
+    {
+      "title": "A streaming listener can hang start and restart before port refusal",
+      "severity": "normal"
+    }
+  ],
+  "plan_verifications": [
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-1",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "management.py:425 and management.py:485 recover the installed port before the start/restart preflight at management.py:437 and management.py:498, with stopped-service refusal and intact files asserted at tests/test_management.py:731 and tests/test_management.py:763."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-2",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "poolhouse.py:206 and poolhouse.py:223 emit the name only for named instances, and management.py:187 checks it before revision comparison at management.py:200, covered by tests/test_management.py:566 and tests/test_management.py:577."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-3",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "management.py:557 consumes leading options before management.py:564 rewrites a legacy registry argument, with option orders, equals forms and generated service argv covered at tests/test_management.py:419."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-4",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "poolhouse.py:147, poolhouse.py:204, poolhouse.py:258 and poolhouse.py:287 resolve omitted authorities at call time, and the unchanged loopback test at tests/test_poolhouse.py:56 passed."
+    }
+  ]
+}
