@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1063-cc2615c2-0bc8-41c6-909f-0bb55d5333cc",
+  "attempt_id": "0007",
+  "head_sha": "d657ddae85f6299beb599a22cdd1143f0bc2c544",
+  "kind": "review",
+  "scope": "integration",
+  "verdict": "PASS",
+  "cycle": 4,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 0,
+  "critical": 0,
+  "source": "reviews/integration-reverify-4.md",
+  "finding_titles": [],
+  "finding_severities": [],
+  "plan_verifications": [
+    {"plan_review_id": "0001", "correction_id": "PL-1", "binding_sha256": "da83e5034e710d271a80d45baaa455b042d5a54965989d539376309a5eeca101",
+     "verification": "In a clean detached clone at d657dda, the locked unittest discovery command exited 0 with 20 tests and OK."},
+    {"plan_review_id": "0001", "correction_id": "PL-2", "binding_sha256": "da83e5034e710d271a80d45baaa455b042d5a54965989d539376309a5eeca101",
+     "verification": "Isolated init previewed both client snippets and final-prompt cancellation preserved all input and registry hashes without creating files, while the locked in-memory demo returned child PID 84639 to both clients."}
+  ]
+}

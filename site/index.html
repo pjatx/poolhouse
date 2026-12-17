@@ -637,6 +637,12 @@
                     Each gets its own name back with the same process ID. No
                     accounts, API keys or open ports needed.
                   </p>
+                  <p>
+                    Already run local MCP servers? Try
+                    <a href="https://github.com/pjatx/poolhouse/blob/main/OPERATIONS.md#guided-setup"
+                      ><code>./poolhouse init</code></a
+                    > to choose which ones to share and preview your client settings.
+                  </p>
                 </div>
                 <div data-panel="1" hidden>
                   <h3>Who’s in the pool?</h3>
@@ -696,7 +702,7 @@
               </div>
               <div class="example">
                 <div class="bar">
-                  <span id="filename">Terminal · macOS</span
+                  <span id="filename">Terminal · macOS or Linux</span
                   ><button type="button" id="copyBtn">Copy</button>
                 </div>
                 <pre
@@ -709,6 +715,17 @@ uv run --locked demo.py</code></pre>
               </div>
             </div>
           </div>
+          <p class="reference">
+            <strong>Want to close the terminal?</strong>
+            <a href="https://github.com/pjatx/poolhouse/blob/main/OPERATIONS.md#install-a-background-service"
+              >Run Poolhouse in the background on macOS or Linux ↗</a
+            >
+            When you
+            <a href="https://github.com/pjatx/poolhouse/blob/main/OPERATIONS.md#add-or-remove-a-server"
+              >add or remove a server</a
+            >, restart Poolhouse to apply the change. Run
+            <code>./poolhouse status</code> to see what’s live.
+          </p>
           <p class="reference">
             Share local servers that can handle several clients. Keep hosted MCP
             connections direct and stateful browsers in their own lane.

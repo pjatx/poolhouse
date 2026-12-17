@@ -1010,7 +1010,7 @@
     const client = choices.find((c) => c.checked).value;
     const samples = [
       [
-        "Terminal · macOS",
+        "Terminal · macOS or Linux",
         "git clone https://github.com/pjatx/poolhouse.git\ncd poolhouse\nuv run --locked demo.py",
         "Look for the same process ID next to builder and reviewer.",
       ],

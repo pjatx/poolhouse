@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1063-cc2615c2-0bc8-41c6-909f-0bb55d5333cc",
+  "attempt_id": "0007",
+  "head_sha": "d657ddae85f6299beb599a22cdd1143f0bc2c544",
+  "kind": "verification",
+  "scope": "acceptance-P1-P3",
+  "verdict": "PASS",
+  "cycle": 2,
+  "details": "Head d657dda differs from the verified head 46919ca only by .github/workflows/ci.yml (from main, PR #2) and a plans/ result record. Re-checked at d657dda in a clean detached clone: locked unittest discovery 20 tests OK, init preview and final-prompt cancel leave inputs and registry unchanged, demo returns the same child PID to both clients (reviews/integration-reverify-4.md). P2 launchd/systemd lifecycle and P3 privacy/link/snippet evidence carry forward from attempt 0003 on identical code (plans/DEV-1063-30849f121881/verification.md); added lines scanned clean for private material. Original commits 3773240, 95e26f1, 5d83d98 remain in order. Live gateway untouched."
+}

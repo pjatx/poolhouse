@@ -2,7 +2,7 @@
 
 [![Pool rule No. 1. No running duplicate MCP servers. Five coding sessions share three servers through Poolhouse.](site/social.png)](https://poolhouse.wtf/)
 
-[Try the interactive pool](https://poolhouse.wtf/) · [Quick start](#quick-start) · [Server cookbook](COOKBOOK.md) · [Connect a client](#connect-a-client)
+[Try the interactive pool](https://poolhouse.wtf/) · [Quick start](#quick-start) · [Run in the background](OPERATIONS.md#install-a-background-service) · [Server cookbook](COOKBOOK.md) · [Connect a client](#connect-a-client)
 
 Open a second coding session and you might start a second copy of every local MCP server. Open five sessions with the same three servers and you can end up running 15 processes.
 
@@ -29,6 +29,28 @@ builder  →  MCP server PID 12345
 reviewer  →  MCP server PID 12345
 Two clients. One MCP server. Separate replies.
 ```
+
+## Share your own servers
+
+Run `./poolhouse init` to choose from detected local MCP servers or a bundled example. Select which clients can use each server. Review the commands and HTTP settings before saving. The wizard only writes to the Poolhouse registry.
+
+Set up [client passes](#client-passes), start the gateway and replace the selected launch entries in your clients. Run `./poolhouse config editor` to print the settings again, using your own client name. [See supported formats and setup steps](OPERATIONS.md#guided-setup).
+
+## Keep it running
+
+Poolhouse runs on the machine where your agents run. Use the foreground command for a quick trial, or install the macOS or Linux user service for daily use. If one server crashes, Poolhouse retries that server while the others keep running.
+
+| I want to… | Command |
+| --- | --- |
+| Add a server from a recipe | `./poolhouse add examples/context7.json --client editor --client terminal` |
+| See configured servers and client URLs | `./poolhouse list` |
+| Run with my current environment | `./poolhouse serve` |
+| Run in the background on macOS or Linux | [Install with launchd or systemd](OPERATIONS.md#install-a-background-service) |
+| Check live health | `./poolhouse status` |
+| Remove a server | `./poolhouse remove context7` |
+| Apply registry changes to the user service | `./poolhouse restart` |
+
+Set up [client passes](#client-passes) before starting. Registry edits take effect on restart. [Read the operations guide](OPERATIONS.md) for service controls, recovery and removal.
 
 ## Pool rule No. 2 · Check passes at the gate
 
@@ -110,7 +132,7 @@ Ask two clients to find the title of the same pull request. They should agree. S
 
 Copy [examples/custom.json](examples/custom.json) to `servers.local.json`. Each top-level key becomes a route at `/servers/<name>/mcp`. Set `command`, optional `args`, optional `env` (environment variable names) and `clients`. Run `uv run --locked poolhouse.py servers.local.json`. Only run registries you trust. The commands run as your user.
 
-The [gateway](poolhouse.py) keeps one stdio session per entry using the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) and [mcp-proxy](https://github.com/sparfenyuk/mcp-proxy). This first version runs in the foreground. Restart it after a config change or a child failure. It has no service installer, automatic recovery, tool-level permissions or per-client account isolation. Sharing a process alone doesn’t reduce the tool descriptions in an agent’s context.
+The [gateway](poolhouse.py) keeps one stdio session per entry using the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) and [mcp-proxy](https://github.com/sparfenyuk/mcp-proxy). Each server has its own retry loop. All permitted clients share its upstream account and enabled tools. Sharing a process alone doesn’t reduce the tool descriptions in an agent’s context.
 
 ## Development
 

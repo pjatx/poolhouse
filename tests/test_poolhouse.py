@@ -107,3 +107,24 @@ class TestSharing(unittest.IsolatedAsyncioTestCase):
                     finally:
                         server.should_exit = True
                         await task
+
+    async def test_blocked_route_still_checks_passes(self):
+        servers = {
+            "github": {
+                "command": "github-mcp-server",
+                "env": ["GITHUB_PERSONAL_ACCESS_TOKEN"],
+                "clients": ["editor"],
+            }
+        }
+        token = secrets.token_hex(32)
+        async with poolhouse.gateway(servers, {"POOLHOUSE_EDITOR": token}) as app:
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://" + poolhouse.AUTHORITY,
+            ) as http:
+                for value, expected in [(token, 503), (secrets.token_hex(32), 401)]:
+                    reply = await http.post(
+                        "/servers/github/mcp",
+                        headers={"Authorization": f"Bearer {value}"},
+                    )
+                    self.assertEqual(reply.status_code, expected)
