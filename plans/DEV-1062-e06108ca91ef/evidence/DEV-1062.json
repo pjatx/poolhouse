@@ -1,0 +1,1 @@
+{"v": 1, "ident": "DEV-1062", "kind": "other", "summary": "Two gateway instances ran side by side on their own ports, registries and services. Status, URLs, Host checks and tool calls stayed per instance; stop, restart and uninstall of one left the other intact on launchd and systemd; bad ports refused.", "shots": [], "clip": null}
