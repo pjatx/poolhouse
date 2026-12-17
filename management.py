@@ -116,7 +116,16 @@ def status(authority, entries):
     if not isinstance(data, dict) or data.get("service") != "poolhouse":
         print(f"A different service is listening on {authority}.")
         return 1
-    live = data["servers"]
+    live = data.get("servers")
+    if not isinstance(live, dict) or any(
+        not isinstance(record, dict)
+        or not isinstance(record.get("state"), str)
+        or type(record.get("restarts")) is not int
+        or record["restarts"] < 0
+        for record in live.values()
+    ):
+        print(f"Unrecognized Poolhouse health response on {authority}.")
+        return 1
     pending = data.get("registry") != revision(entries)
     if pending:
         print(
@@ -272,9 +281,15 @@ def linux_service(args, registry, authority):
         try:
             systemctl("enable", "--now", UNIT)
         except (ValueError, OSError):
-            systemctl("disable", "--now", UNIT)
-            path.unlink(missing_ok=True)
-            systemctl("daemon-reload")
+            for step, cleanup in (
+                ("disable service", lambda: systemctl("disable", "--now", UNIT)),
+                ("remove unit", lambda: path.unlink(missing_ok=True)),
+                ("reload units", lambda: systemctl("daemon-reload")),
+            ):
+                try:
+                    cleanup()
+                except (ValueError, OSError):
+                    print(f"Rollback could not {step}.", file=sys.stderr)
             raise
     else:
         if path.is_symlink() or not path.is_file():

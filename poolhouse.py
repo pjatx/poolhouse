@@ -112,22 +112,27 @@ class WatchedSession(ClientSession):
 
 
 @dataclass
+class Child:
+    manager: StreamableHTTPSessionManager
+    active: int = 0
+
+
+@dataclass
 class Route:
     grants: list[bytes]
     state: str = "starting"
-    manager: StreamableHTTPSessionManager | None = None
+    child: Child | None = None
     restarts: int = 0
-    active: int = 0
     ready: asyncio.Event = field(default_factory=asyncio.Event)
 
 
-async def monitor(client, route, ping_interval=60):
+async def monitor(client, child, ping_interval=60):
     while True:
         try:
             await asyncio.wait_for(client.closed.wait(), ping_interval)
             return
         except TimeoutError:
-            if route.active:
+            if child.active:
                 continue
         try:
             await asyncio.wait_for(client.send_ping(), timeout=10)
@@ -162,14 +167,15 @@ async def supervise(process, route, errors, *, retry_base=2, retry_limit=60):
                         ),
                     )
                     async with manager.run():
-                        route.manager = manager
+                        child = Child(manager)
+                        route.child = child
                         route.state = "up"
                         started = time.monotonic()
                         route.ready.set()
                         try:
-                            await monitor(client, route)
+                            await monitor(client, child)
                         finally:
-                            route.manager = None
+                            route.child = None
                             route.state = "down"
         except (
             OSError,
@@ -225,15 +231,15 @@ def make_app(routes, registry_revision):
                 for grant in route.grants
             ):
                 status = 401
-            elif route.manager is None:
+            elif (child := route.child) is None:
                 status = 503
             else:
-                route.active += 1
+                child.active += 1
                 try:
-                    await route.manager.handle_request(scope, receive, send)
+                    await child.manager.handle_request(scope, receive, send)
                     return
                 finally:
-                    route.active -= 1
+                    child.active -= 1
         await Response(status_code=status)(scope, receive, send)
 
     return app

@@ -9,9 +9,10 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
+from mcp.types import ErrorData
 
 import demo
 import management
@@ -82,6 +83,12 @@ class TestRegistry(unittest.TestCase):
             ),
             1,
         )
+        self.assertEqual(check({"service": "poolhouse"}), 1)
+        for servers in ([], {"docs": None}, {"docs": {}},
+                        {"docs": {"state": "up"}}, {"docs": {"restarts": 1}},
+                        {"docs": {"state": "up", "restarts": True}}):
+            with self.subTest(servers=servers):
+                self.assertEqual(check({"service": "poolhouse", "servers": servers}), 1)
         for state, expected in [("retrying", 1), ("up", 0), ("check environment", 1)]:
             self.assertEqual(
                 check(
@@ -133,6 +140,54 @@ class TestRegistry(unittest.TestCase):
 
 
 class TestRecovery(unittest.IsolatedAsyncioTestCase):
+    async def test_monitor_retries_on_stalled_ping(self):
+        client = AsyncMock()
+        client.closed.wait.side_effect = TimeoutError
+        client.send_ping.side_effect = TimeoutError
+        with self.assertRaises(TimeoutError):
+            await poolhouse.monitor(client, SimpleNamespace(active=0))
+        client.send_ping.assert_awaited_once()
+
+    async def test_monitor_accepts_unsupported_ping_and_skips_busy_child(self):
+        for active in (0, 1):
+            client = AsyncMock()
+            client.closed.wait.side_effect = [TimeoutError, True]
+            client.send_ping.side_effect = poolhouse.McpError(
+                ErrorData(code=-32601, message="Unsupported")
+            )
+            await poolhouse.monitor(client, SimpleNamespace(active=active))
+            self.assertEqual(client.send_ping.await_count, 0 if active else 1)
+
+    async def test_old_request_does_not_suppress_replacement_ping(self):
+        entered = asyncio.Event()
+        finish = asyncio.Event()
+
+        async def hold(*args):
+            entered.set()
+            await finish.wait()
+
+        old = poolhouse.Child(SimpleNamespace(handle_request=hold))
+        route = poolhouse.Route([b"test"], child=old)
+        app = poolhouse.make_app({"/servers/docs/mcp": route}, "rev")
+        scope = {
+            "type": "http", "method": "POST", "path": "/servers/docs/mcp",
+            "query_string": b"",
+            "headers": [(b"host", poolhouse.AUTHORITY.encode()), (b"authorization", b"test")],
+        }
+        task = asyncio.create_task(app(scope, None, None))
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            self.assertEqual(old.active, 1)
+            route.child = poolhouse.Child(AsyncMock())
+            client = AsyncMock()
+            client.closed.wait.side_effect = [TimeoutError, True]
+            await poolhouse.monitor(client, route.child)
+            client.send_ping.assert_awaited_once()
+        finally:
+            finish.set()
+            await task
+        self.assertEqual((old.active, route.child.active), (0, 0))
+
     async def test_one_child_restarts_without_disturbing_others(self):
         entry = {
             "command": sys.executable,

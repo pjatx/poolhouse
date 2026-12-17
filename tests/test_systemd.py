@@ -101,6 +101,22 @@ class TestSystemd(unittest.TestCase):
         self.ctl.assert_any_call("disable", "--now", management.UNIT)
         self.assertFalse(self.unit.exists())
 
+    def test_rollback_errors_preserve_original_failure(self):
+        def fail(*args):
+            if args[0] == "enable":
+                raise ValueError("enable failed")
+            if args[0] == "disable" or (args[0] == "daemon-reload" and not self.unit.exists()):
+                raise OSError("cleanup failed")
+            return self.respond(*args)
+
+        self.ctl.side_effect = fail
+        with self.assertRaisesRegex(ValueError, "enable failed"):
+            self.service("install")
+        self.assertFalse(self.unit.exists())
+        self.assertEqual(self.ctl.call_args_list[-2:], [
+            call("disable", "--now", management.UNIT), call("daemon-reload")
+        ])
+
     def test_only_user_manager(self):
         with patch.object(
             management.subprocess,
