@@ -923,146 +923,21 @@
   }
   modes.forEach((b) => (b.onclick = () => selectRole(b.dataset.role)));
   selectRole("reviewer");
-  const steps = [...document.querySelectorAll("[data-step]")];
-  const choices = [...document.querySelectorAll(".pick input")];
-  const byId = (id) => document.getElementById(id);
-  const advance = byId("next"),
-    copyBtn = byId("copyBtn");
-  const server = byId("server");
-  const recipes = {
-    github: [
-      "GitHub",
-      "Share the official GitHub server in read-only mode. Two agents can review the same pull request without launching separate copies.",
-      "“List the open pull requests in my repository and summarize the newest one.”",
-    ],
-    context7: [
-      "Context7",
-      "Give your agents current library docs. The local Context7 server runs with Node.js and supports public lookups without an API key.",
-      "“Use Context7 to look up how to define a route in FastAPI.”",
-    ],
-    sentry: [
-      "Sentry",
-      "Use the Sentry CLI to share one signed-in account. Choose a project that all your agents should be able to access.",
-      "“Which unresolved issue in my Sentry project has the most events?”",
-    ],
-    linear: [
-      "Streamlinear",
-      "This recipe shares a local Streamlinear process. Already using Linear’s hosted MCP? Keep that connection direct.",
-      "“Find ENG-123 in Linear. What’s its title and status?”",
-    ],
-    custom: [
-      "custom server",
-      "Start with the included Python check-in server. Swap its command for your own stateless stdio server when you’re ready.",
-      "“Call check_in with guest set to Sam. What process ID replied?”",
-    ],
-  };
-  function clientSnippets(key) {
-    const url = "http://127.0.0.1:18790/servers/" + key + "/mcp";
-    return {
-      claude: [
-        ".mcp.json",
-        JSON.stringify(
-          {
-            mcpServers: {
-              [key]: {
-                type: "http",
-                url,
-                headers: { Authorization: "Bearer ${POOLHOUSE_CLAUDE}" },
-              },
-            },
-          },
-          null,
-          2,
-        ),
-      ],
-      codex: [
-        "~/.codex/config.toml",
-        "[mcp_servers." +
-          key +
-          ']\nurl = "' +
-          url +
-          '"\nbearer_token_env_var = "POOLHOUSE_CODEX"',
-      ],
-      hermes: [
-        "~/.hermes/config.yaml",
-        "mcp_servers:\n  " +
-          key +
-          ':\n    url: "' +
-          url +
-          '"\n    headers:\n      Authorization: "Bearer ${POOLHOUSE_HERMES}"',
-      ],
-    };
-  }
-  let current = 0,
-    timer;
-  function showStep(i) {
-    current = i;
-    const key = server.value;
-    const snippets = clientSnippets(key);
-    const [name, blurb, prompt] = recipes[key];
-    byId("serverChoice").hidden = i === 0;
-    byId("recipeBlurb").textContent = blurb;
-    byId("prompt").textContent = prompt;
-    byId("recipeLink").textContent = name + " recipe";
-    byId("recipeLink").href =
-      "https://github.com/pjatx/poolhouse/blob/main/COOKBOOK.md#" + key;
-
-    const client = choices.find((c) => c.checked).value;
-    const samples = [
-      [
-        "Terminal · macOS or Linux",
-        "git clone https://github.com/pjatx/poolhouse.git\ncd poolhouse\nuv run --locked demo.py",
-        "Look for the same process ID next to builder and reviewer.",
-      ],
-      [
-        "Terminal · poolhouse",
-        "uv run --locked poolhouse.py examples/" + key + ".json",
-        "Leave this terminal open. Press Ctrl-C when you’re done.",
-      ],
-      [
-        ...snippets[client],
-        "Merge this entry with your existing settings. Restart your client with POOLHOUSE_" +
-          client.toUpperCase() +
-          " set.",
-      ],
-    ];
-    steps.forEach((s, k) => s.setAttribute("aria-pressed", String(k === i)));
-    document
-      .querySelectorAll("[data-panel]")
-      .forEach((p, k) => (p.hidden = k !== i));
-    advance.textContent = [
-      "Next, pick a server →",
-      "Next, connect a client →",
-      "← Back to the demo",
-    ][i];
-    const [filename, code, tip] = samples[i];
-    byId("filename").textContent = filename;
-    byId("code").textContent = code;
-    byId("tip").textContent = tip;
-    clearTimeout(timer);
-    copyBtn.textContent = "Copy";
-  }
-  steps.forEach((s, i) => (s.onclick = () => showStep(i)));
-  advance.onclick = () => {
-    showStep((current + 1) % 3);
-    steps[current].focus({ preventScroll: true });
-    document.querySelector(".steps").scrollIntoView({ block: "nearest" });
-  };
-  choices.forEach((c) => (c.onchange = () => showStep(2)));
-  server.onchange = () => showStep(current);
-  showStep(0);
-  copyBtn.onclick = async () => {
+  const guide = document.querySelector("#guide");
+  const copyTimers = new Map();
+  async function copyCode(button) {
+    const pre = button.closest(".codebox").querySelector("pre");
     let ok = false;
     if (location.protocol !== "file:" && navigator.clipboard) {
       try {
-        await navigator.clipboard.writeText(byId("code").textContent);
+        await navigator.clipboard.writeText(pre.textContent);
         ok = true;
       } catch {}
     }
     if (!ok) {
       const sel = window.getSelection(),
         range = document.createRange();
-      range.selectNodeContents(byId("code"));
+      range.selectNodeContents(pre);
       sel.removeAllRanges();
       sel.addRange(range);
       try {
@@ -1070,8 +945,26 @@
       } catch {}
       if (ok) sel.removeAllRanges();
     }
-    copyBtn.textContent = ok ? "Copied" : "Select & copy";
-    clearTimeout(timer);
-    timer = setTimeout(() => (copyBtn.textContent = "Copy"), 1800);
-  };
+    button.textContent = ok ? "Copied" : "Select & copy";
+    clearTimeout(copyTimers.get(button));
+    copyTimers.set(
+      button,
+      setTimeout(() => (button.textContent = "Copy"), 1800),
+    );
+  }
+  function showSetup() {
+    const first = guide.querySelector("details");
+    first.open = true;
+    first.scrollIntoView({
+      block: "start",
+      behavior: mq.matches ? "auto" : "smooth",
+    });
+    first.querySelector("summary").focus({ preventScroll: true });
+  }
+  guide.addEventListener("click", (e) => {
+    const button = e.target.closest("button");
+    if (!button) return;
+    if (button.classList.contains("copytext")) copyCode(button);
+    else if (button.id === "showSetup") showSetup();
+  });
 })();

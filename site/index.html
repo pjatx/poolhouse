@@ -586,153 +586,303 @@
           <figcaption id="status" role="status"></figcaption>
         </figure>
       </section>
-      <section id="config" aria-labelledby="start-title">
-        <div class="wrap learn">
-          <div class="starthead">
+      <section id="config" aria-labelledby="config-title">
+        <div id="guide" class="wrap">
+          <div class="splitter">
             <div>
-              <div class="tag">Quick start</div>
-              <h2 id="start-title">Get your <em>feet wet.</em></h2>
-            </div>
-            <p class="intro">
-              See two agents share one server. Then try GitHub, or start with
-              Context7 for public docs without an API key.
-            </p>
-          </div>
-          <div class="lesson">
-            <div class="steps" role="group" aria-label="Setup walkthrough">
-              <button data-step="0" aria-pressed="true" aria-controls="sample">
-                <span>1</span>Run the demo
-              </button>
-              <button data-step="1" aria-pressed="false" aria-controls="sample">
-                <span>2</span>Pick a server
-              </button>
-              <button data-step="2" aria-pressed="false" aria-controls="sample">
-                <span>3</span>Connect a client
-              </button>
-            </div>
-            <div class="server-choice" id="serverChoice" hidden>
-              <label for="server">Local MCP server</label>
-              <select id="server">
-                <option value="github">GitHub</option>
-                <option value="context7">Context7</option>
-                <option value="sentry">Sentry</option>
-                <option value="linear">Linear via Streamlinear</option>
-                <option value="custom">Your own server</option>
-              </select>
-            </div>
-            <div class="exercise" id="sample">
-              <div class="instructions">
-                <div data-panel="0">
-                  <h3>Two guests. One server.</h3>
-                  <p>
-                    With Git and
-                    <a
-                      href="https://docs.astral.sh/uv/getting-started/installation/"
-                      >uv</a
-                    >
-                    installed, run the demo in your terminal. It starts a tiny
-                    MCP server and asks two clients to check in.
-                  </p>
-                  <p>
-                    Each gets its own name back with the same process ID. No
-                    accounts, API keys or open ports needed.
-                  </p>
-                  <p>
-                    Already run local MCP servers? Try
-                    <a href="https://github.com/pjatx/poolhouse/blob/main/OPERATIONS.md#guided-setup"
-                      ><code>./poolhouse init</code></a
-                    > to choose which ones to share and preview your client settings.
-                  </p>
-                </div>
-                <div data-panel="1" hidden>
-                  <h3>Who’s in the pool?</h3>
-                  <p id="recipeBlurb"></p>
-                  <p>
-                    Follow the
-                    <a
-                      id="recipeLink"
-                      href="https://github.com/pjatx/poolhouse/blob/main/COOKBOOK.md#github"
-                      >GitHub recipe</a
-                    >
-                    to set up the server and client passes. Run the command from
-                    the repo root.
-                  </p>
-                </div>
-                <div data-panel="2" hidden>
-                  <h3>Pick a client.</h3>
-                  <div
-                    class="pick"
-                    role="radiogroup"
-                    aria-label="Example client"
+              <div class="label">
+                <svg aria-hidden="true"><use href="#mark" /></svg>Try it locally
+              </div>
+              <h2 id="config-title">
+                Two clients.<br /><em>One MCP server.</em>
+              </h2>
+              <p>
+                Run the demo with
+                <a
+                  href="https://docs.astral.sh/uv/getting-started/installation/"
+                  >uv</a
+                >. It starts two independent clients on your machine and cleans
+                up when it exits.
+              </p>
+              <div class="codebox">
+                <div class="codehead">
+                  <span>Terminal</span
+                  ><button
+                    class="copytext"
+                    type="button"
+                    aria-label="Copy Terminal"
                   >
-                    <label
-                      ><input
-                        name="client"
-                        type="radio"
-                        value="claude"
-                        checked
-                      />Claude Code</label
-                    >
-                    <label
-                      ><input
-                        name="client"
-                        type="radio"
-                        value="codex"
-                      />Codex</label
-                    >
-                    <label
-                      ><input
-                        name="client"
-                        type="radio"
-                        value="hermes"
-                      />Hermes</label
-                    >
-                  </div>
-                  <p>
-                    Replace the local launch command with this HTTP entry.
-                    Restart your client, then try a read.
-                  </p>
-                  <blockquote id="prompt">
-                    “Show me the latest open issue in a repository I follow.”
-                  </blockquote>
+                    Copy
+                  </button>
                 </div>
-                <button class="action advance" id="next">
-                  Next, pick a server →
-                </button>
-              </div>
-              <div class="example">
-                <div class="bar">
-                  <span id="filename">Terminal · macOS or Linux</span
-                  ><button type="button" id="copyBtn">Copy</button>
-                </div>
-                <pre
-                  id="snippet"
-                  tabindex="0"
-                ><code id="code">git clone https://github.com/pjatx/poolhouse.git
+                <pre tabindex="0">
+git clone https://github.com/pjatx/poolhouse.git
 cd poolhouse
-uv run --locked demo.py</code></pre>
-                <p id="tip" class="hint"></p>
+uv run --locked demo.py</pre>
               </div>
             </div>
+            <div class="result">
+              <div class="label">Sample output · your ID will differ</div>
+              <div class="row"><i></i>builder <b>PID 4812</b></div>
+              <div class="row"><i></i>reviewer <b>PID 4812</b></div>
+              <h3>Same number?</h3>
+              <p>
+                Both clients got a reply from the same running copy of the
+                server. Now connect your own.
+              </p>
+              <button id="showSetup" type="button">Set up my clients ↓</button>
+            </div>
           </div>
-          <p class="reference">
-            <strong>Want to close the terminal?</strong>
-            <a href="https://github.com/pjatx/poolhouse/blob/main/OPERATIONS.md#install-a-background-service"
-              >Run Poolhouse in the background on macOS or Linux ↗</a
+          <div class="divider"></div>
+          <div class="splitter">
+            <div>
+              <h3>From demo to daily use.</h3>
+              <p>
+                Start with the included check-in server. Open any step for the
+                commands.
+              </p>
+            </div>
+            <div class="paper">
+              <details>
+                <summary>01 &nbsp; Bring one server into the pool.</summary>
+                <p>
+                  From the checkout, open the wizard. Choose the number beside
+                  <b>custom</b>, the bundled Python example. Enter
+                  <code>editor terminal</code> as the two client names.
+                </p>
+                <div class="codebox">
+                  <div class="codehead">
+                    <span>Terminal</span
+                    ><button
+                      class="copytext"
+                      type="button"
+                      aria-label="Copy Terminal"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <pre tabindex="0">./poolhouse init</pre>
+                </div>
+                <p class="note">
+                  Review the command and type <code>y</code> to save. Enter
+                  cancels. Only the Poolhouse registry changes. For an existing
+                  server, share only a trusted, stateless launch under one
+                  account. Keep hosted MCP connections direct.
+                </p>
+              </details>
+              <details>
+                <summary>02 &nbsp; Give each client a pass.</summary>
+                <p>
+                  In your secret manager, generate two different random 32-byte
+                  values in lowercase hex. Load both into the gateway’s
+                  environment and only the matching one into each client.
+                </p>
+                <div class="codebox">
+                  <div class="codehead">
+                    <span>Environment names</span
+                    ><button
+                      class="copytext"
+                      type="button"
+                      aria-label="Copy Environment names"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <pre tabindex="0">
+POOLHOUSE_EDITOR
+POOLHOUSE_TERMINAL</pre>
+                </div>
+                <div class="codebox">
+                  <div class="codehead">
+                    <span>Terminal 1</span
+                    ><button
+                      class="copytext"
+                      type="button"
+                      aria-label="Copy Terminal 1"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <pre tabindex="0">./poolhouse serve</pre>
+                </div>
+                <div class="codebox">
+                  <div class="codehead">
+                    <span>Terminal 2 · from the checkout</span
+                    ><button
+                      class="copytext"
+                      type="button"
+                      aria-label="Copy Terminal 2 · from the checkout"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <pre tabindex="0">
+./poolhouse list
+./poolhouse status</pre>
+                </div>
+                <p class="note">
+                  Keep the first terminal open. Check that
+                  <code>custom</code> is listed and its state is
+                  <code>up</code>. Keep pass values out of the repo.
+                  <a href="https://github.com/pjatx/poolhouse#client-passes"
+                    >Pass guide ↗</a
+                  >
+                </p>
+              </details>
+              <details>
+                <summary>03 &nbsp; Point both clients at Poolhouse.</summary>
+                <p>
+                  Use two clients on this computer that support Streamable HTTP.
+                  Check that each client supports the header and environment
+                  syntax shown. Merge the matching snippet into its config.
+                  Replace any direct launch of this server, then reconnect.
+                </p>
+                <div class="codebox">
+                  <div class="codehead">
+                    <span>Editor · JSON</span
+                    ><button
+                      class="copytext"
+                      type="button"
+                      aria-label="Copy Editor · JSON"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <pre tabindex="0">
+{
+  "mcpServers": {
+    "custom": {
+      "type": "http",
+      "url": "http://127.0.0.1:18790/servers/custom/mcp",
+      "headers": {
+        "Authorization": "Bearer ${POOLHOUSE_EDITOR}"
+      }
+    }
+  }
+}</pre>
+                </div>
+                <div class="codebox">
+                  <div class="codehead">
+                    <span>Terminal · TOML</span
+                    ><button
+                      class="copytext"
+                      type="button"
+                      aria-label="Copy Terminal · TOML"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <pre tabindex="0">
+[mcp_servers.custom]
+url = "http://127.0.0.1:18790/servers/custom/mcp"
+bearer_token_env_var = "POOLHOUSE_TERMINAL"</pre>
+                </div>
+                <p class="note">
+                  Ask each client to call <code>check_in</code> with a different
+                  guest name. Both replies should include the same process ID.
+                  To print the settings again, use
+                  <code>./poolhouse config editor --format json</code>.
+                </p>
+              </details>
+              <details>
+                <summary>04 &nbsp; Let it run in the background.</summary>
+                <p>
+                  Optional. Stop the foreground gateway with Ctrl-C. Keep the
+                  checkout in place. Use your secret manager to put both passes
+                  in <code>~/.config/poolhouse/service.env</code>, one
+                  <code>NAME=value</code> per line.
+                </p>
+                <div class="codebox">
+                  <div class="codehead">
+                    <span>macOS or Linux · user service</span
+                    ><button
+                      class="copytext"
+                      type="button"
+                      aria-label="Copy macOS or Linux · user service"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <pre tabindex="0">
+chmod 600 ~/.config/poolhouse/service.env
+./poolhouse install --env-file ~/.config/poolhouse/service.env
+./poolhouse status</pre>
+                </div>
+                <p class="note">
+                  <b>Mac</b> · launchd starts Poolhouse after you log in.
+                  <b>Linux</b> · systemd starts it with your user session. With
+                  lingering enabled it can start at boot and stay up after
+                  logout.
+                  <a
+                    href="https://github.com/pjatx/poolhouse/blob/main/OPERATIONS.md#install-a-background-service"
+                    >Service options ↗</a
+                  >
+                </p>
+              </details>
+              <details>
+                <summary>05 &nbsp; Add a server. Or take one out.</summary>
+                <p>
+                  For an installed service, try the Context7 recipe with Node.js
+                  installed. It uses a local server for public docs. Restart
+                  when clients are idle. Check the new route before configuring
+                  clients.
+                </p>
+                <div class="codebox">
+                  <div class="codehead">
+                    <span>Add Context7</span
+                    ><button
+                      class="copytext"
+                      type="button"
+                      aria-label="Copy Add Context7"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <pre tabindex="0">
+./poolhouse add examples/context7.json --client editor --client terminal
+./poolhouse list
+./poolhouse restart
+./poolhouse status</pre>
+                </div>
+                <div class="codebox">
+                  <div class="codehead">
+                    <span>Disconnect the clients first, then remove</span
+                    ><button
+                      class="copytext"
+                      type="button"
+                      aria-label="Copy Disconnect the clients first, then remove"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <pre tabindex="0">
+./poolhouse remove context7
+./poolhouse restart
+./poolhouse status</pre>
+                </div>
+                <p class="note">
+                  The registry changes immediately. The running gateway picks up
+                  changes on restart. In foreground mode use Ctrl-C and run
+                  <code>./poolhouse serve</code> again.
+                  <a
+                    href="https://github.com/pjatx/poolhouse/blob/main/OPERATIONS.md#add-or-remove-a-server"
+                    >Registry guide ↗</a
+                  >
+                </p>
+              </details>
+            </div>
+          </div>
+          <div class="guidefoot">
+            <p>
+              Poolhouse runs on the same computer as your clients. This site
+              only shows instructions.
+            </p>
+            <a href="https://github.com/pjatx/poolhouse/blob/main/OPERATIONS.md"
+              >Operations guide ↗</a
+            ><a href="https://github.com/pjatx/poolhouse/blob/main/COOKBOOK.md"
+              >More MCP recipes ↗</a
             >
-            When you
-            <a href="https://github.com/pjatx/poolhouse/blob/main/OPERATIONS.md#add-or-remove-a-server"
-              >add or remove a server</a
-            >, restart Poolhouse to apply the change. Run
-            <code>./poolhouse status</code> to see what’s live.
-          </p>
-          <p class="reference">
-            Share local servers that can handle several clients. Keep hosted MCP
-            connections direct and stateful browsers in their own lane.
-            <a href="https://github.com/pjatx/poolhouse/blob/main/COOKBOOK.md"
-              >Open the cookbook ↗</a
-            >
-          </p>
+          </div>
         </div>
       </section>
       <section class="wrap split" id="access">
