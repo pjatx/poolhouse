@@ -278,10 +278,13 @@ def check_port(authority):
     in_use = ValueError(f"{authority} is already in use. No running service was changed.")
     # A wildcard listener accepts loopback connections, yet on macOS a reusable
     # bind to the loopback address still succeeds beside it. Try to connect first.
+    # Only a refusal means nobody listens. A full accept queue resets or times out.
     try:
         socket.create_connection((host, int(port)), timeout=0.5).close()
-    except OSError:
+    except ConnectionRefusedError:
         pass
+    except OSError as exc:
+        raise in_use from exc
     else:
         raise in_use
     with socket.socket() as probe:

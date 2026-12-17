@@ -10,7 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -276,6 +276,31 @@ def free_port():
         return sock.getsockname()[1]
 
 
+@contextmanager
+def full_wildcard_holder(port=0):
+    """Listen on 0.0.0.0 with a full accept queue. Yield the port.
+
+    macOS resets further loopback connections and Linux lets them time out,
+    while a reusable loopback bind beside the listener still succeeds on macOS.
+    """
+    with ExitStack() as stack:
+        holder = stack.enter_context(socket.socket())
+        # Like the test HTTP servers, so a port just in TIME_WAIT can be reused.
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        holder.bind(("0.0.0.0", port))
+        holder.listen(1)
+        port = holder.getsockname()[1]
+        for _ in range(64):
+            try:
+                conn = socket.create_connection(("127.0.0.1", port), timeout=0.2)
+            except OSError:
+                break
+            stack.enter_context(conn)
+        else:
+            raise AssertionError("The accept queue never filled")
+        yield port
+
+
 def write_registry(path):
     servers = {
         "poolside": {
@@ -474,12 +499,17 @@ class TestInstances(unittest.TestCase):
         self.write(management.registry_path("x"))
         before = self.files()
         # A wildcard listener also takes loopback connections. On macOS a
-        # reusable bind on 127.0.0.1 succeeds beside it, so it needs its own case.
-        for host in ("127.0.0.1", "0.0.0.0"):
-            with socket.socket() as holder:
-                holder.bind((host, 0))
-                holder.listen()
-                port = holder.getsockname()[1]
+        # reusable bind on 127.0.0.1 succeeds beside it, so it needs its own case,
+        # and a full accept queue resets the connect probe instead of accepting.
+        for host in ("127.0.0.1", "0.0.0.0", "full"):
+            with ExitStack() as stack:
+                if host == "full":
+                    port = stack.enter_context(full_wildcard_holder())
+                else:
+                    holder = stack.enter_context(socket.socket())
+                    holder.bind((host, 0))
+                    holder.listen()
+                    port = holder.getsockname()[1]
                 for platform in ("darwin", "linux"):
                     with patch.object(management.sys, "platform", platform):
                         for action in (["serve"], ["install", "--wrapper", self.wrapper]):
@@ -724,6 +754,12 @@ class TestInstanceServices(unittest.TestCase):
                             self.assertIn("already in use", output)
                     finally:
                         close()
+                # A wildcard holder whose accept queue is full resets the probe.
+                with full_wildcard_holder(self.ports["a"]):
+                    for action in ("start", "restart"):
+                        code, output = self.run_cli("a", action)
+                        self.assertEqual(code, 1, ("full", action))
+                        self.assertIn("already in use", output)
                 self.assertEqual(self.mutations(), [])
                 self.assertNotIn(management.label("a"), self.loaded)
                 self.assertEqual(self.file(platform, "a").read_bytes(), installed)
