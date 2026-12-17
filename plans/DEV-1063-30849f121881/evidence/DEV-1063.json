@@ -1,0 +1,1 @@
+{"v":1,"ident":"DEV-1063","kind":"other","summary":"Reviewed the three service-manager and setup-wizard commits unchanged. Unit suite, demo, isolated macOS launchd and Linux systemd lifecycles, container reboot startup, site links and config snippets all checked with synthetic data; live gateway untouched.","shots":[],"clip":null}
