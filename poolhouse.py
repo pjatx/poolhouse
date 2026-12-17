@@ -141,7 +141,10 @@ async def monitor(client, child, ping_interval=60):
                 raise
 
 
-async def supervise(process, route, errors, *, retry_base=2, retry_limit=60):
+async def supervise(
+    process, route, errors, *, retry_base=2, retry_limit=60, authority=None
+):
+    authority = authority or AUTHORITY
     delay = retry_base
     while True:
         route.state = "starting"
@@ -162,7 +165,7 @@ async def supervise(process, route, errors, *, retry_base=2, retry_limit=60):
                         json_response=True,
                         security_settings=TransportSecuritySettings(
                             enable_dns_rebinding_protection=True,
-                            allowed_hosts=[AUTHORITY],
+                            allowed_hosts=[authority],
                             allowed_origins=[],
                         ),
                     )
@@ -197,11 +200,15 @@ async def supervise(process, route, errors, *, retry_base=2, retry_limit=60):
         delay = min(retry_limit, delay * 2)
 
 
-def make_app(routes, registry_revision):
+def make_app(routes, registry_revision, *, authority=None, instance=None):
+    authority = authority or AUTHORITY
+    # The default instance keeps the original health shape without an instance key.
+    identity = {"instance": instance} if instance else {}
+
     async def app(scope, receive, send):
         headers = Headers(scope=scope)
         path = scope["path"]
-        if headers.getlist("host") != [AUTHORITY] or "origin" in headers:
+        if headers.getlist("host") != [authority] or "origin" in headers:
             status = 403
         elif scope["query_string"]:
             status = 404
@@ -213,6 +220,7 @@ def make_app(routes, registry_revision):
             response = JSONResponse(
                 {
                     "service": "poolhouse",
+                    **identity,
                     "registry": registry_revision,
                     "servers": servers,
                 },
@@ -246,7 +254,8 @@ def make_app(routes, registry_revision):
 
 
 @asynccontextmanager
-async def gateway(servers, environ, *, wait_ready=True):
+async def gateway(servers, environ, *, wait_ready=True, authority=None, instance=None):
+    authority = authority or AUTHORITY
     routes = {}
     plans = prepare(servers, environ, blocked=routes) if servers else {}
     for blocked in routes.values():
@@ -258,22 +267,32 @@ async def gateway(servers, environ, *, wait_ready=True):
         tasks = []
         for path, (process, grants) in plans.items():
             route = routes[path] = Route(grants)
-            tasks.append(group.create_task(supervise(process, route, errors.wrapped)))
+            tasks.append(
+                group.create_task(
+                    supervise(process, route, errors.wrapped, authority=authority)
+                )
+            )
         try:
             if wait_ready:
                 await asyncio.gather(*(route.ready.wait() for route in routes.values()))
-            yield make_app(routes, revision(servers))
+            yield make_app(
+                routes, revision(servers), authority=authority, instance=instance
+            )
         finally:
             for task in tasks:
                 task.cancel()
 
 
-async def serve(servers):
-    async with gateway(servers, os.environ, wait_ready=False) as app:
+async def serve(servers, *, authority=None, instance=None):
+    authority = authority or AUTHORITY
+    host, port = authority.rsplit(":", 1)
+    async with gateway(
+        servers, os.environ, wait_ready=False, authority=authority, instance=instance
+    ) as app:
         config = uvicorn.Config(
             app,
-            host=HOST,
-            port=PORT,
+            host=host,
+            port=int(port),
             lifespan="off",
             ws="none",
             proxy_headers=False,
@@ -281,7 +300,7 @@ async def serve(servers):
             log_level="warning",
         )
         print(
-            f"Poolhouse on http://{AUTHORITY} · {len(servers)} server(s) · Ctrl-C to stop",
+            f"Poolhouse on http://{authority} · {len(servers)} server(s) · Ctrl-C to stop",
             flush=True,
         )
         await uvicorn.Server(config).serve()

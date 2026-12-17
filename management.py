@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 import plistlib
+import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -18,6 +20,7 @@ import httpx
 ROOT = Path(__file__).resolve().parent
 LABEL = "wtf.poolhouse.gateway"
 UNIT = "poolhouse.service"
+DEFAULT_PORT = 18790
 COMMANDS = (
     "init",
     "config",
@@ -32,6 +35,60 @@ COMMANDS = (
     "restart",
     "uninstall",
 )
+
+
+def label(instance):
+    return f"{LABEL}.{instance}" if instance else LABEL
+
+
+def unit(instance):
+    return f"poolhouse-{instance}.service" if instance else UNIT
+
+
+def registry_path(instance):
+    config = Path.home() / ".config/poolhouse"
+    if instance:
+        return config / "instances" / instance / "servers.json"
+    return config / "servers.json"
+
+
+def options(instance, port):
+    """Global options that select a non-default instance or port."""
+    selected = ["--instance", instance] if instance else []
+    if port and port != DEFAULT_PORT:
+        selected += ["--port", str(port)]
+    return selected
+
+
+def prefix(instance, port):
+    """The command to print in hints so copied commands reach the same instance."""
+    return " ".join(["./poolhouse", *options(instance, port)])
+
+
+def global_options(argv):
+    """Consume leading --instance and --port options. Return them and the rest."""
+    argv = list(argv)
+    found = {}
+    while argv and argv[0].partition("=")[0] in ("--instance", "--port"):
+        flag, sep, value = argv.pop(0).partition("=")
+        if not sep:
+            if not argv:
+                raise ValueError(f"{flag} needs a value")
+            value = argv.pop(0)
+        if flag in found:
+            raise ValueError(f"Use {flag} once")
+        found[flag] = value
+    instance = found.get("--instance")
+    if instance is not None and not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", instance):
+        raise ValueError(
+            "Instance names start with a lowercase letter and use up to 32 lowercase letters, digits or hyphens"
+        )
+    port = found.get("--port")
+    if port is not None:
+        if not re.fullmatch(r"[0-9]{1,5}", port) or not 1024 <= int(port) <= 65535:
+            raise ValueError("Use a port number from 1024 to 65535")
+        port = int(port)
+    return instance, port, argv
 
 
 def load(path):
@@ -59,7 +116,7 @@ def write_private(path, data):
             Path(tmp.name).unlink(missing_ok=True)
 
 
-def save_changes(path, incoming, remove, validate):
+def save_changes(path, incoming, remove, validate, command="./poolhouse"):
     import fcntl
 
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -75,24 +132,24 @@ def save_changes(path, incoming, remove, validate):
             entries.update(incoming)
         else:
             if remove not in entries:
-                raise ValueError("Unknown server. See ./poolhouse list.")
+                raise ValueError(f"Unknown server. See {command} list.")
             del entries[remove]
         if entries:
             validate(entries)
         write_private(path, (json.dumps(entries, indent=2) + "\n").encode())
 
 
-def edit(path, args, validate):
+def edit(path, args, validate, command="./poolhouse"):
     if args.action == "add":
         incoming = load(args.file)
         validate(incoming)
         if args.client:
             for entry in incoming.values():
                 entry["clients"] = list(dict.fromkeys(args.client))
-        save_changes(path, incoming, None, validate)
+        save_changes(path, incoming, None, validate, command)
         names = ", ".join(incoming)
     else:
-        save_changes(path, None, args.name, validate)
+        save_changes(path, None, args.name, validate, command)
         names = args.name
     print(f"Saved {path} ({names}). Restart the gateway to apply the change.")
     if args.action == "remove":
@@ -105,16 +162,30 @@ def revision(entries):
     return hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
 
 
-def status(authority, entries):
+def health(authority):
+    response = httpx.get(f"http://{authority}/healthz", timeout=2, trust_env=False)
+    response.raise_for_status()
+    return response.json()
+
+
+def same_instance(data, instance):
+    """A named instance reports its name. The default instance reports none."""
+    if instance:
+        return data.get("instance") == instance
+    return "instance" not in data
+
+
+def status(authority, entries, instance=None):
     try:
-        response = httpx.get(f"http://{authority}/healthz", timeout=2, trust_env=False)
-        response.raise_for_status()
-        data = response.json()
+        data = health(authority)
     except (httpx.HTTPError, ValueError):
         print(f"No Poolhouse response on {authority}.")
         return 1
     if not isinstance(data, dict) or data.get("service") != "poolhouse":
         print(f"A different service is listening on {authority}.")
+        return 1
+    if not same_instance(data, instance):
+        print(f"A different Poolhouse instance is listening on {authority}.")
         return 1
     live = data.get("servers")
     if not isinstance(live, dict) or any(
@@ -146,9 +217,15 @@ def status(authority, entries):
     )
 
 
-def service_command(registry, env_file, wrapper):
+def service_command(registry, env_file, wrapper, instance=None, port=None):
     python = Path(sys.executable)
-    args = [str(python), str(ROOT / "poolhouse.py"), "serve", str(registry)]
+    args = [
+        str(python),
+        str(ROOT / "poolhouse.py"),
+        *options(instance, port),
+        "serve",
+        str(registry),
+    ]
     if wrapper:
         launcher = wrapper.expanduser().resolve(strict=True)
         if not launcher.is_file() or not os.access(launcher, os.X_OK):
@@ -174,10 +251,10 @@ def service_command(registry, env_file, wrapper):
     return args
 
 
-def make_agent(registry, env_file, wrapper):
+def make_agent(registry, env_file, wrapper, instance=None, port=None):
     return {
-        "Label": LABEL,
-        "ProgramArguments": service_command(registry, env_file, wrapper),
+        "Label": label(instance),
+        "ProgramArguments": service_command(registry, env_file, wrapper, instance, port),
         "WorkingDirectory": str(ROOT),
         "RunAtLoad": True,
         "KeepAlive": True,
@@ -218,8 +295,8 @@ def unit_arg(value):
     return '"' + unit_text(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def make_unit(registry, env_file, wrapper):
-    command = service_command(registry, env_file, wrapper)
+def make_unit(registry, env_file, wrapper, instance=None, port=None):
+    command = service_command(registry, env_file, wrapper, instance, port)
     # The colon prefix keeps systemd from expanding dollar signs in arguments.
     return f"""[Unit]
 Description=Poolhouse local MCP gateway
@@ -248,41 +325,69 @@ def systemctl(*args):
             "systemctl unavailable. Use ./poolhouse serve instead."
         ) from exc
     if result.returncode:
+        name = next((a for a in args if a.endswith(".service")), UNIT)
         raise ValueError(
-            f"systemctl --user {args[0]} failed. Check your systemd user session and journalctl --user -u {UNIT}."
+            f"systemctl --user {args[0]} failed. Check your systemd user session and journalctl --user -u {name}."
         )
     return result.stdout.strip()
+
+
+def installed(command, authority, args):
+    """Return the authority an installed service binds. Refuse a different --port."""
+    script = str(ROOT / "poolhouse.py")
+    rest = command[command.index(script) + 1 :] if script in command else []
+    port = global_options(rest)[1] or DEFAULT_PORT
+    if getattr(args, "port", None) not in (None, port):
+        raise ValueError(
+            f"This service is installed on port {port}. Omit --port or use --port {port}."
+        )
+    return f"{authority.rsplit(':', 1)[0]}:{port}"
+
+
+def check_start(authority, instance):
+    """Start only on a free port or one held by this instance's own gateway."""
+    try:
+        check_port(authority)
+    except ValueError:
+        try:
+            data = health(authority)
+            ours = isinstance(data, dict) and data.get("service") == "poolhouse"
+            ours = ours and same_instance(data, instance)
+        except (httpx.HTTPError, ValueError):
+            ours = False
+        if not ours:
+            raise
 
 
 def linux_service(args, registry, authority):
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     if not config.is_absolute():
         raise ValueError("XDG_CONFIG_HOME must be absolute")
-    path = config / "systemd/user" / UNIT
+    instance = getattr(args, "instance", None)
+    name = unit(instance)
+    path = config / "systemd/user" / name
     action = args.action
     if action == "install":
-        if (
-            path.is_symlink()
-            or path.exists()
-            or systemctl("show", "-p", "LoadState", "--value", UNIT) != "not-found"
-        ):
-            raise ValueError(
-                f"{UNIT} already exists. Use start or restart if installed."
-            )
+        exists = f"{name} already exists. Use start or restart if installed."
+        if path.is_symlink() or path.exists():
+            raise ValueError(exists)
         check_port(authority)
-        unit = make_unit(registry, args.env_file, args.wrapper)
-        write_private(path, unit.encode())
+        if systemctl("show", "-p", "LoadState", "--value", name) != "not-found":
+            raise ValueError(exists)
+        port = int(authority.rsplit(":", 1)[1])
+        text = make_unit(registry, args.env_file, args.wrapper, instance, port)
+        write_private(path, text.encode())
         try:
             systemctl("daemon-reload")
-            check_fragment(path)
+            check_fragment(path, name)
         except (ValueError, OSError):
             path.unlink(missing_ok=True)
             raise
         try:
-            systemctl("enable", "--now", UNIT)
+            systemctl("enable", "--now", name)
         except (ValueError, OSError):
             for step, cleanup in (
-                ("disable service", lambda: systemctl("disable", "--now", UNIT)),
+                ("disable service", lambda: systemctl("disable", "--now", name)),
                 ("remove unit", lambda: path.unlink(missing_ok=True)),
                 ("reload units", lambda: systemctl("daemon-reload")),
             ):
@@ -300,28 +405,30 @@ def linux_service(args, registry, authority):
             or f"WorkingDirectory={unit_text(str(ROOT))}" not in lines
         ):
             raise ValueError("This unit does not belong to this checkout")
-        check_fragment(path)
+        start = "ExecStart=:"
+        command = next(
+            (shlex.split(line[len(start) :]) for line in lines if line.startswith(start)),
+            [],
+        )
+        authority = installed([a.replace("%%", "%") for a in command], authority, args)
+        check_fragment(path, name)
         if action == "uninstall":
-            systemctl("disable", "--now", UNIT)
+            systemctl("disable", "--now", name)
             path.unlink()
             systemctl("daemon-reload")
             print("Removed user service. Kept registry and environment files.")
             return
         if action == "stop":
-            systemctl("stop", UNIT)
+            systemctl("stop", name)
             print("Stopped. Automatic startup remains enabled.")
             return
-        if systemctl("show", "-p", "ActiveState", "--value", UNIT) in (
-            "inactive",
-            "failed",
-        ):
-            check_port(authority)
-        systemctl(action, UNIT)
+        check_start(authority, instance)
+        systemctl(action, name)
     print("User service started. Check ./poolhouse status for server readiness.")
 
 
-def check_fragment(path):
-    source = systemctl("show", "-p", "FragmentPath", "--value", UNIT)
+def check_fragment(path, name=UNIT):
+    source = systemctl("show", "-p", "FragmentPath", "--value", name)
     if not source or Path(source).resolve() != path.resolve():
         raise ValueError(
             f"User systemd did not load {path}. Check your unit search path."
@@ -335,18 +442,21 @@ def service(args, registry, authority):
         raise ValueError(
             "Automatic startup requires macOS or Linux with systemd. Use ./poolhouse serve instead."
         )
-    plist = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
+    instance = getattr(args, "instance", None)
+    name = label(instance)
+    plist = Path.home() / "Library/LaunchAgents" / (name + ".plist")
     domain = f"gui/{os.getuid()}"
-    target = f"{domain}/{LABEL}"
-    loaded = launchctl("print", target, check=False)
+    target = f"{domain}/{name}"
     action = args.action
     if action == "install":
-        if loaded or plist.exists():
-            raise ValueError(
-                "Already installed. Use start or restart, or uninstall before reinstalling."
-            )
+        exists = "Already installed. Use start or restart, or uninstall before reinstalling."
+        if plist.exists():
+            raise ValueError(exists)
         check_port(authority)
-        agent = make_agent(registry, args.env_file, args.wrapper)
+        if launchctl("print", target, check=False):
+            raise ValueError(exists)
+        port = int(authority.rsplit(":", 1)[1])
+        agent = make_agent(registry, args.env_file, args.wrapper, instance, port)
         write_private(plist, plistlib.dumps(agent))
         try:
             launchctl("bootstrap", domain, str(plist))
@@ -357,8 +467,10 @@ def service(args, registry, authority):
         if not plist.exists():
             raise ValueError("No managed LaunchAgent installed")
         agent = plistlib.loads(plist.read_bytes())
-        if agent.get("Label") != LABEL or agent.get("WorkingDirectory") != str(ROOT):
+        if agent.get("Label") != name or agent.get("WorkingDirectory") != str(ROOT):
             raise ValueError("This agent belongs to a different checkout")
+        authority = installed(agent.get("ProgramArguments", []), authority, args)
+        loaded = launchctl("print", target, check=False)
         if action in ("stop", "uninstall"):
             if loaded:
                 launchctl("bootout", target)
@@ -370,8 +482,8 @@ def service(args, registry, authority):
                     "Stopped for this login. Use start to resume or uninstall to disable login startup."
                 )
             return
+        check_start(authority, instance)
         if not loaded:
-            check_port(authority)
             launchctl("bootstrap", domain, str(plist))
         elif action == "restart":
             launchctl("kickstart", "-k", target)
@@ -379,9 +491,11 @@ def service(args, registry, authority):
 
 
 def main(validate, serve, authority):
-    registry = Path.home() / ".config/poolhouse/servers.json"
     parser = argparse.ArgumentParser(
-        prog="poolhouse", description="Manage local MCP servers"
+        prog="poolhouse",
+        description="Manage local MCP servers",
+        epilog="Before the command, --instance NAME selects a separate registry and "
+        "service, and --port PORT selects the loopback port (default 18790).",
     )
     subs = parser.add_subparsers(dest="action", required=True)
     init = subs.add_parser("init", help="Choose local servers and preview client setup")
@@ -407,9 +521,9 @@ def main(validate, serve, authority):
     subs.add_parser("list", help="List saved servers and allowed clients")
     subs.add_parser(
         "status", help="Report live health and restart counts"
-    ).add_argument("file", nargs="?", type=Path, default=registry)
+    ).add_argument("file", nargs="?", type=Path)
     subs.add_parser("serve", help="Run in the foreground").add_argument(
-        "file", nargs="?", type=Path, default=registry
+        "file", nargs="?", type=Path
     )
     install = subs.add_parser(
         "install", help="Install and start a macOS or Linux user service"
@@ -425,18 +539,26 @@ def main(validate, serve, authority):
     )
     for action in ["start", "restart", "stop", "uninstall"]:
         subs.add_parser(action, help=f"{action.capitalize()} the user service")
-    argv = sys.argv[1:]
+    try:
+        instance, port, argv = global_options(sys.argv[1:])
+    except ValueError as error:
+        parser.exit(1, f"Poolhouse: {error}\n")
+    registry = registry_path(instance)
+    host, default = authority.rsplit(":", 1)
+    authority = f"{host}:{port or default}"
+    command = prefix(instance, port)
     if argv and not argv[0].startswith("-") and argv[0] not in COMMANDS:
         argv.insert(0, "serve")
     args = parser.parse_args(argv)
+    args.instance, args.port = instance, port
     try:
         if args.action in ("add", "remove"):
-            edit(registry, args, validate)
+            edit(registry, args, validate, command)
             return
         if args.action in ("stop", "uninstall"):
             service(args, registry, authority)
             return
-        path = args.file if args.action in ("serve", "status") else registry
+        path = getattr(args, "file", None) or registry
         entries = load(path) if path.exists() or path != registry else {}
         if entries:
             validate(entries)
@@ -444,13 +566,19 @@ def main(validate, serve, authority):
             import onboarding
 
             if args.action == "init":
-                changes = onboarding.choose(args.source, entries, validate, authority)
+                changes = onboarding.choose(
+                    args.source, entries, validate, authority, command
+                )
                 if changes:
-                    save_changes(registry, changes, None, validate)
+                    save_changes(registry, changes, None, validate, command)
                     print(f"Saved {registry}. Client files are unchanged.")
-                    onboarding.instructions(changes)
+                    onboarding.instructions(changes, command)
             else:
-                print(onboarding.render(entries, args.client, authority, args.format))
+                print(
+                    onboarding.render(
+                        entries, args.client, authority, args.format, command
+                    )
+                )
         elif args.action == "list":
             print(path)
             for name, entry in entries.items():
@@ -458,14 +586,14 @@ def main(validate, serve, authority):
                     f"{name}  {', '.join(entry['clients'])}  http://{authority}/servers/{name}/mcp"
                 )
         elif args.action == "status":
-            sys.exit(status(authority, entries))
+            sys.exit(status(authority, entries, instance))
         elif args.action == "serve":
             if not path.exists():
                 raise ValueError(
-                    "No registry. Start with ./poolhouse add examples/context7.json"
+                    f"No registry. Start with {command} add examples/context7.json"
                 )
             check_port(authority)
-            asyncio.run(serve(entries))
+            asyncio.run(serve(entries, authority=authority, instance=instance))
         else:
             if args.action == "install" and not entries:
                 raise ValueError("Add a server first")

@@ -93,6 +93,22 @@ loginctl show-user "$USER" -p Linger
 
 In each client, use Streamable HTTP at `http://127.0.0.1:18790/servers/custom/mcp` with the matching pass in the Authorization bearer header. Ask both clients to call `check_in` with different guest names. Each reply should have its own name and the same process ID. See [client examples](README.md#connect-a-client).
 
+## Run a second instance
+
+To run another gateway beside the default one, for example to try a new server without touching the gateway your clients use, give it a name and a port. Put both options before the command.
+
+```sh
+alias poolhouse-b='./poolhouse --instance b --port 18791'
+poolhouse-b add examples/custom.json --client editor
+poolhouse-b serve
+```
+
+A name uses lowercase letters, digits and hyphens, up to 32 characters. The port must be from 1024 to 65535 and free. Poolhouse always listens on `127.0.0.1`. Instance `b` has its own registry at `~/.config/poolhouse/instances/b/servers.json`, its own login service `wtf.poolhouse.gateway.b` on macOS or `poolhouse-b.service` on Linux, and its own URLs such as `http://127.0.0.1:18791/servers/custom/mcp`. Give it its own client passes too.
+
+Every command for that instance needs the same two options, so use an alias. Without `--port`, a command addresses port 18790, and `status` reports a different Poolhouse instance there. An installed service keeps the port it was installed with: `start` and `restart` refuse a different `--port`, and refuse to start while another program holds that port. The default instance, its registry, service and port stay as they are.
+
+To remove a second instance, run `poolhouse-b uninstall`, then delete `~/.config/poolhouse/instances/b/`.
+
 ## Add or remove a server
 
 1. Choose a [recipe](COOKBOOK.md) or provide your own registry file. Use `--client` once per client to replace a recipe's client list. Without that option Poolhouse keeps the original list. Supply any new passes and upstream variables to the gateway's startup environment.

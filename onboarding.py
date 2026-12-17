@@ -135,14 +135,14 @@ def discover(specs, existing, validate):
     return [(name, entry) for (name, _), entry in choices.items()]
 
 
-def render(entries, client, authority, fmt=None):
+def render(entries, client, authority, fmt=None, command="./poolhouse"):
     routes = {
         name: f"http://{authority}/servers/{name}/mcp"
         for name, e in entries.items()
         if client in e["clients"]
     }
     if not routes:
-        raise ValueError("No servers for that client. See ./poolhouse list.")
+        raise ValueError(f"No servers for that client. See {command} list.")
     fmt = fmt or {"codex": "toml", "hermes": "yaml"}.get(client, "json")
     key = "POOLHOUSE_" + client.upper()
     if fmt == "toml":
@@ -165,24 +165,24 @@ def clients(entries):
     return sorted({c for e in entries.values() for c in e["clients"]})
 
 
-def instructions(entries):
+def instructions(entries, command="./poolhouse"):
     print(
         "Supply a different random 32-byte hex pass for each client to the gateway and the matching client."
     )
     for client in clients(entries):
-        print(f"  POOLHOUSE_{client.upper()}   ./poolhouse config {client}")
+        print(f"  POOLHOUSE_{client.upper()}   {command} config {client}")
     required = sorted({k for e in entries.values() for k in e.get("env", [])})
     if required:
         print("Gateway environment also needs", ", ".join(required))
     print(
-        "Run ./poolhouse serve or restart the installed service with ./poolhouse restart. Check ./poolhouse status."
+        f"Run {command} serve or restart the installed service with {command} restart. Check {command} status."
     )
     print(
         "Then replace each selected local launch entry with its HTTP settings and reconnect. See OPERATIONS.md."
     )
 
 
-def choose(specs, existing, validate, authority):
+def choose(specs, existing, validate, authority, command="./poolhouse"):
     print("Share only trusted, stateless commands that can use the same account.")
     choices = discover(specs, existing, validate)
     for example in ("custom", "context7", "github", "linear", "sentry"):
@@ -190,7 +190,7 @@ def choose(specs, existing, validate, authority):
             entry = load(ROOT / f"examples/{example}.json")[example]
             choices.append((example, dict(entry, clients=[])))
     if not choices:
-        print("No new servers available. Use ./poolhouse list to see saved servers.")
+        print(f"No new servers available. Use {command} list to see saved servers.")
         return
     for i, (name, entry) in enumerate(choices, 1):
         origin = ", ".join(entry["clients"]) or "bundled example"
@@ -224,7 +224,7 @@ def choose(specs, existing, validate, authority):
         print(json.dumps(changes, indent=2))
         for client in clients(changes):
             print(f"HTTP settings for {client}")
-            print(render(changes, client, authority))
+            print(render(changes, client, authority, command=command))
         if input(
             "Save these additions to the Poolhouse registry only? [y/N] > "
         ).strip().lower() in ("y", "yes"):
