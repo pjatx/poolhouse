@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1068-8eb2d1fc-ce02-4a23-82df-024739178198",
+  "attempt_id": "0001",
+  "head_sha": "2c7522221fa441c44013a18d105b405d5952288c",
+  "kind": "review",
+  "scope": "task:poolhouse-hha",
+  "verdict": "FAIL",
+  "cycle": 1,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 4,
+  "critical": 1,
+  "source": "reviews/t1-review-1.md",
+  "finding_titles": [
+    "Trial cleanup uses fresh marker matches without registering process identities",
+    "A trial can hang when the cohort snapshot crosses the deadline",
+    "Canceling the runner can leave its gateway running",
+    "Gateway startup latency includes the pre-launch port probe"
+  ],
+  "finding_severities": [
+    {
+      "title": "Trial cleanup uses fresh marker matches without registering process identities",
+      "severity": "critical"
+    },
+    {
+      "title": "A trial can hang when the cohort snapshot crosses the deadline",
+      "severity": "normal"
+    },
+    {
+      "title": "Canceling the runner can leave its gateway running",
+      "severity": "normal"
+    },
+    {
+      "title": "Gateway startup latency includes the pre-launch port probe",
+      "severity": "normal"
+    }
+  ],
+  "plan_verifications": [
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-1",
+      "binding_sha256": "38ce09a0edec521dd9c16cfd257901a367f2537f4f952908f1f3444e0b1ee63c",
+      "verification": "The shim resolves the checkout root from its own file, inserts it before the released imports and runpy call, and invokes the unchanged serve CLI. A port-free probe from a scratch directory reached released registry validation and recorded gateway guard installation."
+    }
+  ]
+}

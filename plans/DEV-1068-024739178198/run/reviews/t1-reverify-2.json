@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1068-8eb2d1fc-ce02-4a23-82df-024739178198",
+  "attempt_id": "0001",
+  "head_sha": "112ff95913eef608cf5de927d517e3980fb8ad96",
+  "kind": "review",
+  "scope": "task:poolhouse-hha",
+  "verdict": "FAIL",
+  "cycle": 2,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 1,
+  "critical": 1,
+  "source": "reviews/t1-reverify-2.md",
+  "finding_titles": [
+    "Trial cleanup can register and signal a process it never launched"
+  ],
+  "finding_severities": [
+    {
+      "title": "Trial cleanup can register and signal a process it never launched",
+      "severity": "critical"
+    }
+  ],
+  "plan_verifications": [
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-1",
+      "binding_sha256": "38ce09a0edec521dd9c16cfd257901a367f2537f4f952908f1f3444e0b1ee63c",
+      "verification": "The folded shim test ran from an unrelated directory, reached released registry validation and recorded gateway guard installation. The shim inserts the checkout root resolved from its own file into sys.path before the released imports and runpy call."
+    }
+  ]
+}

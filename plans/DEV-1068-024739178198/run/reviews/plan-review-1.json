@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1068-8eb2d1fc-ce02-4a23-82df-024739178198",
+  "attempt_id": "0001",
+  "head_sha": "da6b4fbc19b4f04290630c6b2e73fad169f47db0",
+  "kind": "review",
+  "scope": "plan",
+  "verdict": "FAIL",
+  "cycle": 1,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 10,
+  "critical": 2,
+  "source": "reviews/plan-review-1.md",
+  "finding_titles": [
+    "The gateway shim cannot import the released CLI",
+    "Cleanup loses ownership of a reparented fixture",
+    "Periodic snapshots can miss the full live client cohort",
+    "Equality needs a complete expected set of responses",
+    "Failed or sample-free trials have no comparison semantics",
+    "The end-to-end test can consume the whole CI job budget",
+    "A route marked up does not prove ownership of port 18790",
+    "The guard evidence can disappear with each trial directory",
+    "Client flags and the fixed grant list need a single contract",
+    "Launch order and readiness polling affect the latency interpretation"
+  ],
+  "finding_severities": [
+    {
+      "title": "The gateway shim cannot import the released CLI",
+      "severity": "critical"
+    },
+    {
+      "title": "Cleanup loses ownership of a reparented fixture",
+      "severity": "critical"
+    },
+    {
+      "title": "Periodic snapshots can miss the full live client cohort",
+      "severity": "normal"
+    },
+    {
+      "title": "Equality needs a complete expected set of responses",
+      "severity": "normal"
+    },
+    {
+      "title": "Failed or sample-free trials have no comparison semantics",
+      "severity": "normal"
+    },
+    {
+      "title": "The end-to-end test can consume the whole CI job budget",
+      "severity": "normal"
+    },
+    {
+      "title": "A route marked up does not prove ownership of port 18790",
+      "severity": "normal"
+    },
+    {
+      "title": "The guard evidence can disappear with each trial directory",
+      "severity": "normal"
+    },
+    {
+      "title": "Client flags and the fixed grant list need a single contract",
+      "severity": "normal"
+    },
+    {
+      "title": "Launch order and readiness polling affect the latency interpretation",
+      "severity": "normal"
+    }
+  ],
+  "approach": "retained",
+  "plan_path": "plans/DEV-1068-024739178198/plan.md",
+  "plan_sha256": "e58d69a239fab372c80373e9966738421880b636d7be0ed5878a1adb1169a3b3",
+  "critical_corrections": [
+    {
+      "id": "PL-1",
+      "correction": "Gateway shim import path. Resolve the checkout root from the shim file and add it to sys.path before invoking the released source file with runpy."
+    },
+    {
+      "id": "PL-2",
+      "correction": "Persistent trial process ownership. Register each owned launch or restart with a unique trial marker and a PID identity, then sample, terminate and verify those identities even after reparenting."
+    }
+  ]
+}
