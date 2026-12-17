@@ -20,7 +20,7 @@ Fresh clone of the run branch, then:
 
 | Check | Result |
 | --- | --- |
-| `uv run --locked python -m unittest discover -s tests -v` | **19 tests, OK** (nonzero count; PL-1) |
+| `uv run --locked python -m unittest discover -s tests -v` | **19 tests, OK** at 5d83d98 (nonzero count; PL-1). After the review fix (744020d, one added test): **20 tests, OK** from a fresh clone |
 | `uv run --locked demo.py` | builder and reviewer got the same MCP server PID: "Two clients. One MCP server. Separate replies." |
 
 All P1 CLI commands ran with `HOME=$TMP_HOME`, with `CODEX_HOME` and `HERMES_HOME`
@@ -84,6 +84,18 @@ running first. The container and image were removed afterwards.
 | Unrelated unit | `sentinel.service` stayed enabled and active with the same PID through install, stop, start, restart and kill | PASS |
 | uninstall (after reboot test) | Unit file removed, `LoadState=not-found`. Registry and env file kept. Port free. Sentinel still enabled and active. `Linger` unchanged (`yes`) | PASS |
 
+## Review fix
+
+The integration review found that a route blocked by a missing upstream setting
+answered HTTP 401 even to a client with a valid pass. Commit 744020d keeps the grants of
+valid clients on a blocked route, so they now get 503, and an invalid or ungranted pass
+still gets 401. It adds the in-memory test `test_blocked_route_still_checks_passes`. It
+also adds one OPERATIONS.md sentence: values already set in the service manager's own
+environment take precedence over the env file, because `uv run --env-file` keeps an
+inherited value. The three original commits are unchanged ancestors of the fix. The
+macOS and Linux lifecycle runs above were made at 5d83d98. The fix does not touch
+`management.py`, the service definitions or the installer.
+
 ## Login and reboot coverage
 
 | Platform | Exercised | Not exercised |
@@ -103,7 +115,7 @@ running first. The container and image were removed afterwards.
   material was found.
 - **Anchors.** Every anchored link in `site/index.html`, `site/poolhouse.js`
   (including the generated recipe links), `README.md`, `OPERATIONS.md` and
-  `COOKBOOK.md` resolves to a heading on this branch. That includes `OPERATIONS.md#guided-setup`, `#install-a-background-service` and
+  `COOKBOOK.md` resolves to a destination on this branch (a Markdown heading or an HTML element `id`). That includes `OPERATIONS.md#guided-setup`, `#install-a-background-service` and
   `#add-or-remove-a-server`, `README.md#quick-start`, and the five generated
   `COOKBOOK.md#<recipe>` anchors.
 - **External links.** `poolhouse.wtf`, the uv install guide, the repo, the issue
