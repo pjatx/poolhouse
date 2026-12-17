@@ -63,6 +63,25 @@ By behaviour: the deterministic fixture reply; the descendant-tree aggregation f
 
 Proof: `uv run --locked python -m unittest discover -s tests -v` passes; a full default run (1, 5, 10 clients, 5 trials) completes locally with zero failures, equal responses, clean cleanup and zero live provider calls.
 
+## Plan corrections (from plan review 0001)
+
+These amend Task 1 above and are must-pass.
+
+- **Gateway shim import path (PL-1).** The shim resolves the checkout root from its own file (`Path(__file__).resolve().parents[2]`), inserts it at the front of `sys.path`, sets `sys.argv = [poolhouse.py, "serve", REGISTRY]`, then calls `runpy.run_path(root / "poolhouse.py", run_name="__main__")`. A test starts the shim's import path and checks `poolhouse serve` is reachable.
+- **Persistent trial process ownership (PL-2).** Every trial gets a unique marker (`bench-<uuid4 hex>`). Every process the trial owns carries it on its command line: the fixture gets `--trial MARKER` in its args (both modes), and the gateway shim runs with a registry path inside a temp dir whose name contains the marker. The sampler reads `ps -A -o pid=,ppid=,rss=,args=` and counts the union of processes whose command line contains the marker and all their descendants, so a fixture reparented after its gateway exits is still sampled, terminated and verified. Cleanup terminates any marker process still alive (SIGTERM, then SIGKILL after a bounded wait), records leftover PIDs, and `cleanup_ok` is true only if no marker process existed once the trial's own shutdown finished.
+
 ## Carried findings
 
-(none yet)
+Advisory entries (not acceptance criteria), adopted into the build where cheap:
+
+- PL-3: hold every opened session at a full-cohort barrier (outside the per-call timers) and take an acknowledged snapshot there; verify the expected process count in it; record sampling cadence and failed `ps` reads; count and RSS peaks are separate maxima over valid snapshots.
+- PL-4: key replies by (mode, clients, trial, client, call); require exactly one reply per planned key equal to the expected string; digest is `hashlib.sha256(f"{guest}:{call}".encode("utf-8")).hexdigest()[:16]`; a test asserts one literal reply; record missing/duplicate/mismatched replies.
+- PL-5: keep attempts and failures in raw output; comparison unit for latency is the per-trial median; undefined statistics are JSON null; verdict `neutral` with a printed reason when valid data is insufficient; null relative change when the direct mean is 0.
+- PL-6: the end-to-end test runs the runner as a subprocess with `sys.executable`, short per-trial and startup deadlines, and a hard overall timeout well inside the CI budget.
+- PL-7: check the port is free immediately before each pooled launch; readiness requires the health reply's `service == "poolhouse"` and `registry` equal to the trial registry's revision, raced against the gateway process exiting.
+- PL-8: read each trial's guard evidence after its processes exit and before deleting its temp dir; each guarded process writes an `installed` line, and missing installation lines fail the check; the guard behaviour test runs in a subprocess.
+- PL-9: the registry lists exactly the active clients for that trial and every one gets a pass; `--clients` values must be 1..99, `--trials` ≥ 1, `--warm-calls` ≥ 1.
+- PL-10: health poll cadence is recorded (20 ms); readiness is the first matching health reply; mode order alternates and the first mode flips between workload sizes; warm = calls after the first on the same client session.
+
+Critical PL-1: Gateway shim import path. Resolve the checkout root from the shim file and add it to sys.path before invoking the released source file with runpy.
+Critical PL-2: Persistent trial process ownership. Register each owned launch or restart with a unique trial marker and a PID identity, then sample, terminate and verify those identities even after reparenting.
