@@ -55,11 +55,12 @@ and this run never touches the live gateway.
 
 ## Acceptance
 
-- **P1.** In a fresh clone of the run branch: `uv run --locked python -m unittest`
-  passes and `uv run --locked demo.py` shows two guests with one process ID.
+- **P1.** In a fresh clone of the run branch: `uv run --locked python -m unittest
+  discover -s tests -v` passes with a nonzero test count and `uv run --locked demo.py` shows two guests with one process ID.
   On a test-port copy: two clients get the same PID from one gateway; killing one
   child leaves the other serving and the killed one recovers; `init` previews and
-  cancels on Enter without writing the registry; `add` then restart is reflected in
+  cancels on Enter without writing the registry (run under a temp `HOME`, with
+  `CODEX_HOME`/`HERMES_HOME` unset and explicit synthetic `--source` files); `add` then restart is reflected in
   `status`, and `status` flags a saved-but-not-restarted change.
 - **P2.** launchd and systemd lifecycles pass on isolated test services. Login and
   reboot coverage is recorded separately and honestly (what was exercised, what was
@@ -72,4 +73,24 @@ and this run never touches the live gateway.
 
 ## Carried findings
 
-(none yet)
+Bound plan-review corrections (must-pass):
+
+Critical PL-1: Run explicit locked discovery with uv run --locked python -m unittest discover -s tests -v from the clean checkout and require a nonzero test count.
+Critical PL-2: Isolate all P1 CLI commands with a temporary HOME and synthetic environment and registry, pass explicit synthetic init sources, and verify the final-prompt cancel leaves inputs unchanged.
+
+Advisory (not acceptance criteria):
+
+- PL-3: use a unique per-run launchd label, invoke the copy by absolute path, verify the
+  effective label, test authority and synthetic env; check ownership before any cleanup.
+- PL-4: query the exact launchd target or systemd unit after each lifecycle step; observe a
+  running synthetic unrelated job/unit (PID and enablement) through install and uninstall.
+- PL-5: preflight systemd PID 1, logind and the synthetic user's bus inside the container;
+  for the collision test verify the incumbent unit is preserved.
+- PL-6: test container reboot persistence while Poolhouse is still enabled, then uninstall;
+  record macOS GUI-session lifecycle separately from real login/reboot coverage.
+- PL-7: use two routes and two passes; show the unaffected route keeps serving and its PID
+  while the killed child recovers with a new PID under the same gateway PID; show pending
+  status before restart and a working new route after.
+- PL-8: scan each of the three commit patches, not only the aggregate diff.
+- PL-9: check static and generated site links and anchors; compare site snippets to
+  `./poolhouse config` output parsed as JSON/TOML/YAML.
