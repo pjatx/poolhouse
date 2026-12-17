@@ -1,0 +1,1 @@
+{"v":1,"ident":"DEV-1068","kind":"other","summary":"Added an offline benchmark of direct vs pooled MCP sessions at 1, 5 and 10 clients with a synthetic fixture. Records processes, peak RSS, cold/warm latency, failures, variance and verdicts. 30 local trials: equal replies, clean cleanup, zero network calls.","shots":[],"clip":null}
