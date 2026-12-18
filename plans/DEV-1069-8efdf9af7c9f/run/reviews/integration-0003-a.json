@@ -1,0 +1,37 @@
+{
+ "schema_version": 1,
+ "run_id": "DEV-1069-1f70ae4a-b186-40f0-8b18-3db7efca1887",
+ "attempt_id": "0003",
+ "head_sha": "90bc0ae9341cd01d7e4c2c3e6fe34b34aba580cc",
+ "kind": "review",
+ "scope": "integration",
+ "verdict": "FAIL",
+ "cycle": 1,
+ "reviewer": "openai codex gpt-6.2-sol high",
+ "findings": 1,
+ "critical": 1,
+ "source": "reviews/integration-0003-a.md",
+ "finding_titles": [
+  "Configured duplicate client passes are omitted from audit redaction"
+ ],
+ "finding_severities": [
+  {
+   "title": "Configured duplicate client passes are omitted from audit redaction",
+   "severity": "critical"
+  }
+ ],
+ "plan_verifications": [
+  {
+   "plan_review_id": "0001",
+   "correction_id": "PL-2",
+   "binding_sha256": "2abe08d625d241ecb1657e2a1771e9efb612bb0a3e909100fc3277832406a7e6",
+   "verification": "The active path is reopened after rotation, oversized lines are rejected, and the file tests verify private bounded retained generations and cleanup retries."
+  },
+  {
+   "plan_review_id": "0001",
+   "correction_id": "PL-3",
+   "binding_sha256": "2abe08d625d241ecb1657e2a1771e9efb612bb0a3e909100fc3277832406a7e6",
+   "verification": "Nonblocking no-follow open and descriptor regular-file validation precede chmod and writes, with real-gateway symlink and FIFO failure-containment tests passing."
+  }
+ ]
+}
