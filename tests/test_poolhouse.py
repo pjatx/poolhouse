@@ -52,7 +52,7 @@ class TestConfiguration(unittest.TestCase):
         servers = registry()
         servers["poolside"]["env"] = ["EXAMPLE_REGION"]
         plans = poolhouse.prepare(servers, env)
-        command, _ = plans["/servers/poolside/mcp"]
+        command, _, _ = plans["/servers/poolside/mcp"]
         self.assertEqual(command.env, {"EXAMPLE_REGION": "north"})
         servers["poolside"]["env"] = ["POOLHOUSE_BUILDER"]
         with self.assertRaises(ValueError):
@@ -220,8 +220,11 @@ class TestProfiles(unittest.TestCase):
             "POOLHOUSE_HERMES_WORK": secrets.token_hex(32),
             "POOLHOUSE_CODEX_CI": secrets.token_hex(32),
         }
+        servers["docs"]["call_timeout"] = 300
         plans = poolhouse.prepare(servers, env)
-        grants = {path: set(grants.values()) for path, (_, grants) in plans.items()}
+        self.assertEqual(plans["/servers/docs/mcp"][2]["call_timeout"], 300)
+        self.assertEqual(plans["/servers/wiki/mcp"][2]["call_timeout"], 60)
+        grants = {path: set(grants.values()) for path, (_, grants, _) in plans.items()}
         bearer = {k: f"Bearer {v}".encode() for k, v in env.items()}
         self.assertEqual(
             grants,
@@ -417,46 +420,46 @@ class TestAudit(unittest.IsolatedAsyncioTestCase):
         header = "header-sentinel-c2e9"
         invented = "invented_sentinel_tool_9b4e"
         self.servers["tools"]["args"].append(reviewer)
+        self.servers["tools"]["call_timeout"] = 2
         self.servers["shared"] = dict(self.servers["tools"], clients=["reviewer"])
         self.servers["blocked"] = dict(self.servers["tools"], env=["ABSENT_SETTING"])
         audit = poolhouse.AuditLog(self.log, max_bytes=600)
-        with patch.object(poolhouse, "CALL_TIMEOUT", 2):
-            async with (
-                asyncio.timeout(30),
-                poolhouse.gateway(self.servers, self.env, audit=audit) as app,
-            ):
-                transport = httpx.ASGITransport(app=app)
-                async with connect(
-                    transport, "tools", builder, x_sentinel=header
-                ) as client:
-                    listed = {tool.name for tool in (await client.list_tools()).tools}
-                    self.assertIn("leak_" + reviewer, listed)
-                    ok = await client.call_tool("ok", {"value": argument})
-                    self.assertIn(RESULT, ok.content[0].text)
-                    fail = await client.call_tool("fail", {"value": argument})
-                    self.assertIn(ERROR, fail.content[0].text)
-                    for name in (
-                        "slow",
-                        "busy",
-                        "leak_" + reviewer,
-                        reviewer,
-                        invented,
-                    ):
-                        await client.call_tool(name, {"value": argument})
-                async with httpx.AsyncClient(
-                    transport=transport, base_url="http://" + poolhouse.AUTHORITY
-                ) as http:
-                    for route, token, expected in [
-                        ("tools", reviewer, 401),
-                        ("tools", stranger, 401),
-                        ("tools", None, 401),
-                        ("blocked", builder, 503),
-                    ]:
-                        headers = {"Authorization": f"Bearer {token}"} if token else {}
-                        reply = await http.post(
-                            f"/servers/{route}/mcp", headers=headers
-                        )
-                        self.assertEqual(reply.status_code, expected)
+        async with (
+            asyncio.timeout(30),
+            poolhouse.gateway(self.servers, self.env, audit=audit) as app,
+        ):
+            transport = httpx.ASGITransport(app=app)
+            async with connect(
+                transport, "tools", builder, x_sentinel=header
+            ) as client:
+                listed = {tool.name for tool in (await client.list_tools()).tools}
+                self.assertIn("leak_" + reviewer, listed)
+                ok = await client.call_tool("ok", {"value": argument})
+                self.assertIn(RESULT, ok.content[0].text)
+                fail = await client.call_tool("fail", {"value": argument})
+                self.assertIn(ERROR, fail.content[0].text)
+                for name in (
+                    "slow",
+                    "busy",
+                    "leak_" + reviewer,
+                    reviewer,
+                    invented,
+                ):
+                    await client.call_tool(name, {"value": argument})
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://" + poolhouse.AUTHORITY
+            ) as http:
+                for route, token, expected in [
+                    ("tools", reviewer, 401),
+                    ("tools", stranger, 401),
+                    ("tools", None, 401),
+                    ("blocked", builder, 503),
+                ]:
+                    headers = {"Authorization": f"Bearer {token}"} if token else {}
+                    reply = await http.post(
+                        f"/servers/{route}/mcp", headers=headers
+                    )
+                    self.assertEqual(reply.status_code, expected)
         self.assertGreater(Path(f"{self.log}.1").stat().st_size, 0)
         records = read_records(self.log)
         for record in records:
@@ -502,27 +505,27 @@ class TestAudit(unittest.IsolatedAsyncioTestCase):
     async def test_overlapping_calls_from_two_clients(self):
         builder = self.env["POOLHOUSE_BUILDER"]
         reviewer = self.env["POOLHOUSE_REVIEWER"]
+        self.servers["tools"]["call_timeout"] = 2
         self.servers["shared"] = dict(self.servers["tools"], clients=["reviewer"])
         audit = poolhouse.AuditLog(self.log)
-        with patch.object(poolhouse, "CALL_TIMEOUT", 2):
+        async with (
+            asyncio.timeout(30),
+            poolhouse.gateway(self.servers, self.env, audit=audit) as app,
+        ):
+            transport = httpx.ASGITransport(app=app)
             async with (
-                asyncio.timeout(30),
-                poolhouse.gateway(self.servers, self.env, audit=audit) as app,
+                connect(transport, "tools", builder) as first,
+                connect(transport, "shared", reviewer) as second,
             ):
-                transport = httpx.ASGITransport(app=app)
-                async with (
-                    connect(transport, "tools", builder) as first,
-                    connect(transport, "shared", reviewer) as second,
-                ):
-                    for client in (first, second):
-                        await client.list_tools()
-                    await asyncio.gather(
-                        first.call_tool("slow"),
-                        second.call_tool("slow"),
-                        first.call_tool("ok", {"value": "x"}),
-                        second.call_tool("fail", {"value": "x"}),
-                        second.call_tool("ok", {"value": "x"}),
-                    )
+                for client in (first, second):
+                    await client.list_tools()
+                await asyncio.gather(
+                    first.call_tool("slow"),
+                    second.call_tool("slow"),
+                    first.call_tool("ok", {"value": "x"}),
+                    second.call_tool("fail", {"value": "x"}),
+                    second.call_tool("ok", {"value": "x"}),
+                )
         self.assertEqual(audit.failures, 0)
         records = [
             (r["client"], r["route"], r["tool"], r["outcome"])

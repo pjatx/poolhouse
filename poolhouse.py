@@ -10,16 +10,15 @@ import re
 import stat
 import sys
 import time
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass, field
-from datetime import timedelta
 from itertools import pairwise
 from pathlib import Path
 
 import anyio
 import httpx
 import uvicorn
-from mcp import ClientSession, StdioServerParameters
+from mcp import ClientSession, StdioServerParameters, types
 from mcp.client.stdio import stdio_client
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
@@ -33,7 +32,10 @@ from management import NAME, aliases, main, pass_name, revision
 HOST = "127.0.0.1"
 PORT = 18790
 AUTHORITY = f"{HOST}:{PORT}"
-CALL_TIMEOUT = 60
+DEADLINES = {"startup_timeout": 30, "call_timeout": 60}
+PING_TIMEOUT = 10
+# Seconds per second for every supervision delay. Tests shrink it.
+TIME_SCALE = 1.0
 
 
 def validate(servers):
@@ -44,7 +46,7 @@ def validate(servers):
     for name, entry in servers.items():
         if not re.fullmatch(NAME, name):
             raise ValueError("Use lowercase server names")
-        allowed = {"command", "args", "env", "clients"}
+        allowed = {"command", "args", "env", "clients", *DEADLINES}
         if not isinstance(entry, dict) or entry.keys() - allowed:
             raise ValueError(f"Invalid fields for {name}")
         if not isinstance(entry.get("command"), str) or not entry["command"]:
@@ -80,6 +82,12 @@ def validate(servers):
             key = pass_name(profile)
             if passes.setdefault(key, profile) != profile:
                 raise ValueError(f"Two profiles share the pass name {key}. Rename one.")
+        for key in DEADLINES:
+            value = entry.get(key, 1)
+            if type(value) is not int or not 1 <= value <= 3600:
+                raise ValueError(
+                    f"Expected whole seconds from 1 to 3600 for {name}.{key}"
+                )
 
 
 def prepare(servers, environ, *, blocked=None):
@@ -120,7 +128,8 @@ def prepare(servers, environ, *, blocked=None):
         process = StdioServerParameters(
             command=entry["command"], args=entry.get("args", []), env=env
         )
-        plans[f"/servers/{name}/mcp"] = process, grants
+        deadlines = {key: entry.get(key, value) for key, value in DEADLINES.items()}
+        plans[f"/servers/{name}/mcp"] = process, grants, deadlines
     return plans
 
 
@@ -134,12 +143,41 @@ class Call:
 CALL = contextvars.ContextVar("call")
 
 
-class WatchedSession(ClientSession):
-    """Notify the supervisor when the SDK stops reading the child's output.
+class DeadlineError(McpError):
+    """Poolhouse stopped waiting for the child. The child didn't send this."""
 
-    Also note each tool call's name and outcome for the audit log. A name is kept
-    only if the child itself listed it and it contains no client pass.
-    """
+
+class WatchedSession(ClientSession):
+    """Own each request's deadline and tell the supervisor about stalls and closes."""
+
+    def __init__(self, reader, writer):
+        super().__init__(reader, writer)
+        self.closed = asyncio.Event()
+        self.suspect = asyncio.Event()
+        self.tools = set()
+        # None while starting: the supervisor's startup deadline bounds requests.
+        self.call_timeout = None
+
+    async def send_request(self, request, *args, **kwargs):
+        # Covers the write too: a child that stops reading stdin blocks it.
+        ping = isinstance(request.root, types.PingRequest)
+        limit = PING_TIMEOUT if ping else self.call_timeout
+        with anyio.move_on_after(limit and limit * TIME_SCALE):
+            return await super().send_request(request, *args, **kwargs)
+        if ping:
+            message = f"Server did not answer a ping within {limit} seconds"
+        else:
+            self.suspect.set()
+            message = f"Server did not reply within its {limit}-second call_timeout"
+        raise DeadlineError(
+            types.ErrorData(code=httpx.codes.REQUEST_TIMEOUT, message=message)
+        )
+
+    async def _handle_response(self, message):
+        try:
+            await super()._handle_response(message)
+        except (anyio.BrokenResourceError, anyio.ClosedResourceError):
+            pass  # Its request was retired by a deadline. Drop the late reply.
 
     async def _receive_loop(self):
         try:
@@ -155,18 +193,13 @@ class WatchedSession(ClientSession):
     async def call_tool(self, name, *args, **kwargs):
         call = CALL.get(Call())
         call.outcome = "failure"
-        kwargs.setdefault("read_timeout_seconds", timedelta(seconds=CALL_TIMEOUT))
         try:
             result = await super().call_tool(name, *args, **kwargs)
             if not result.isError:
                 call.outcome = "success"
             return result
-        except McpError as error:
-            local = error.__cause__ or error.__context__
-            if error.error.code == httpx.codes.REQUEST_TIMEOUT and isinstance(
-                local, TimeoutError
-            ):
-                call.outcome = "timeout"
+        except DeadlineError:
+            call.outcome = "timeout"
             raise
         finally:
             trusted = name in self.tools and not any(p in name for p in call.passes)
@@ -343,34 +376,69 @@ class Route:
 async def monitor(client, child, ping_interval=60):
     while True:
         try:
-            await asyncio.wait_for(client.closed.wait(), ping_interval)
+            await asyncio.wait_for(client.closed.wait(), ping_interval * TIME_SCALE)
             return
         except TimeoutError:
             if child.active:
                 continue
         try:
-            await asyncio.wait_for(client.send_ping(), timeout=10)
+            await asyncio.wait_for(client.send_ping(), PING_TIMEOUT * TIME_SCALE)
         except McpError as error:
             if error.error.code != -32601:
                 raise
 
 
-async def supervise(process, route, errors, *, retry_base=2, retry_limit=60):
+async def probe(client):
+    """Ping once per burst of call timeouts. Any reply from the child keeps it.
+
+    A child may send any error code, including the SDK's connection-closed one, so
+    an error reply never ends it here. A closed transport ends it through `closed`.
+    """
+    while True:
+        await client.suspect.wait()
+        try:
+            await client.send_ping()
+        except DeadlineError:
+            raise
+        except McpError:
+            pass
+        client.suspect.clear()
+
+
+async def watch(client, child):
+    """Run the idle monitor and the timeout probe until either ends the child."""
+    async with anyio.create_task_group() as group:
+        group.start_soon(probe, client)
+        await monitor(client, child)
+        group.cancel_scope.cancel()
+
+
+async def supervise(
+    process,
+    route,
+    errors,
+    *,
+    retry_base=2,
+    retry_limit=60,
+    startup_timeout=30,
+    call_timeout=60,
+):
     delay = retry_base
     while True:
         route.state = "starting"
         started = None
         try:
-            async with stdio_client(process, errlog=errors) as (reader, writer):
-                session = WatchedSession(
-                    reader, writer, read_timeout_seconds=timedelta(seconds=60)
-                )
-                session.closed = asyncio.Event()
-                session.tools = set()
-                async with session as client:
-                    proxy = await asyncio.wait_for(
-                        create_proxy_server(client), timeout=30
+            async with AsyncExitStack() as stack:
+                # Exited before the stack unwinds, so a missed startup deadline
+                # never cuts short the SDK's teardown of the child it spawned.
+                async with asyncio.timeout(startup_timeout * TIME_SCALE):
+                    reader, writer = await stack.enter_async_context(
+                        stdio_client(process, errlog=errors)
                     )
+                    client = await stack.enter_async_context(
+                        WatchedSession(reader, writer)
+                    )
+                    proxy = await create_proxy_server(client)
                     manager = StreamableHTTPSessionManager(
                         proxy,
                         stateless=True,
@@ -381,17 +449,18 @@ async def supervise(process, route, errors, *, retry_base=2, retry_limit=60):
                             allowed_origins=[],
                         ),
                     )
-                    async with manager.run():
-                        child = Child(manager)
-                        route.child = child
-                        route.state = "up"
-                        started = time.monotonic()
-                        route.ready.set()
-                        try:
-                            await monitor(client, child)
-                        finally:
-                            route.child = None
-                            route.state = "down"
+                    await stack.enter_async_context(manager.run())
+                client.call_timeout = call_timeout
+                child = Child(manager)
+                route.child = child
+                route.state = "up"
+                started = time.monotonic()
+                route.ready.set()
+                try:
+                    await watch(client, child)
+                finally:
+                    route.child = None
+                    route.state = "down"
         except (
             OSError,
             TimeoutError,
@@ -403,11 +472,15 @@ async def supervise(process, route, errors, *, retry_base=2, retry_limit=60):
         ):
             # SDK exception details can contain child output. Report state only.
             route.state = "down"
+        if asyncio.current_task().cancelling():
+            # A shutdown that met a failing child can surface as that failure.
+            raise asyncio.CancelledError
         route.ready.set()
-        if started is not None and time.monotonic() - started >= retry_limit:
+        uptime = None if started is None else time.monotonic() - started
+        if uptime is not None and uptime >= retry_limit * TIME_SCALE:
             delay = retry_base
         route.state = "retrying"
-        await asyncio.sleep(delay)
+        await asyncio.sleep(delay * TIME_SCALE)
         route.restarts += 1
         delay = min(retry_limit, delay * 2)
 
@@ -511,9 +584,10 @@ async def gateway(servers, environ, *, wait_ready=True, audit=None):
         asyncio.TaskGroup() as group,
     ):
         tasks = []
-        for path, (process, grants) in plans.items():
+        for path, (process, grants, deadlines) in plans.items():
             route = routes[path] = Route(grants)
-            tasks.append(group.create_task(supervise(process, route, errors.wrapped)))
+            supervisor = supervise(process, route, errors.wrapped, **deadlines)
+            tasks.append(group.create_task(supervisor))
         try:
             if wait_ready:
                 await asyncio.gather(*(route.ready.wait() for route in routes.values()))

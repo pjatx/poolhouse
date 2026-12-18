@@ -1,0 +1,1 @@
+{"v":1,"ident":"DEV-1061","kind":"other","summary":"Each server gets startup_timeout and call_timeout (defaults 30/60 s, 1-3600). A timed-out call returns an error once; a ping probe keeps slow children up and restarts silent ones under traffic. 35 tests on an accelerated clock and the demo pass.","shots":[],"clip":null}

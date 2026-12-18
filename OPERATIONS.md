@@ -174,11 +174,34 @@ The file and up to two rotated copies (`calls.log.1`, `calls.log.2`) each hold a
 
 **A failed write never changes a call's status or result.** Poolhouse writes each line synchronously, so a slow disk can delay that response and other requests. If a line can't be written, for example because the directory is read-only, the disk is full or the path is a symlink, the call proceeds as usual. The gateway prints one warning to its error output, `Poolhouse: audit log write failed; calls continue unrecorded.`, and keeps trying on later calls without repeating the warning. If a failed write leaves an incomplete last line, it is trimmed before the next record. If the file can't be read reliably for that, the write fails, is warned about once and is retried on the next call.
 
+## Give a slow server more time
+
+Each registry entry can set two deadlines in whole seconds, from 1 to 3600.
+
+- `startup_timeout` covers launching the command and the MCP handshake. The default is 30.
+- `call_timeout` bounds each request Poolhouse sends to the server. The default is 60. The first tool call after a server starts can also need a tool-list request, so it can take up to twice as long.
+
+```json
+{
+  "reports": {
+    "command": "reports-mcp",
+    "clients": ["editor"],
+    "startup_timeout": 90,
+    "call_timeout": 300
+  }
+}
+```
+
+Poolhouse rejects other values when you add a file and when the gateway starts. A rejected import leaves the registry unchanged. Restart the gateway to apply a change.
+
 ## What happens on failure?
 
 | Event | What happens |
 | --- | --- |
 | A child exits, fails to start or stops answering an idle health check | Its route returns 503 while unavailable. Poolhouse retries that child after 2, 4, 8 seconds and so on, up to 60 seconds. Other children keep running. |
+| A child doesn't finish starting within its `startup_timeout` | The start counts as failed. Poolhouse stops that copy and retries it on the same schedule. |
+| A call runs past its `call_timeout` | That caller gets an error: a tool call returns an error result and other requests return a JSON-RPC error. Poolhouse doesn't resend the request. It pings the child, and if the child answers, the child keeps running along with its other calls. A late result is discarded. |
+| A child stops answering while calls keep arriving | When a call times out and the ping gets no answer within 10 seconds, Poolhouse restarts that child even under traffic. Its route returns 503 until it is back. Other children keep running. |
 | A required setting is absent or a client pass is invalid | The affected route stays disabled. Check the client passes and required variables, then restart. |
 | A tool call is in progress during a restart | It may fail. Poolhouse doesn't replay it. Check whether a write landed before retrying. |
 | The gateway exits while installed | Linux systemd waits 30 seconds before relaunching it. macOS launchd throttles repeated starts to 30-second intervals. On each start it reloads the saved registry and startup environment and starts a fresh copy of each configured server. |
