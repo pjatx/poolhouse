@@ -551,9 +551,9 @@ class TestAudit(unittest.IsolatedAsyncioTestCase):
     async def test_redacts_duplicated_client_passes(self):
         builder = self.env["POOLHOUSE_BUILDER"]
         duplicated = secrets.token_hex(32)
-        env = dict(self.env, POOLHOUSE_DUPONE=duplicated, POOLHOUSE_DUPTWO=duplicated)
+        env = dict(self.env, POOLHOUSE_DUP_ONE=duplicated, POOLHOUSE_DUP_TWO=duplicated)
         entry = dict(self.servers["tools"], args=[str(FIXTURE), duplicated])
-        servers = {"tools": entry, "blocked": dict(entry, clients=["dupone", "duptwo"])}
+        servers = {"tools": entry, "blocked": dict(entry, clients=["dup-one", "dup-two"])}
         async with (
             asyncio.timeout(20),
             poolhouse.gateway(servers, env, audit=poolhouse.AuditLog(self.log)) as app,
@@ -817,6 +817,43 @@ class TestAuditFile(unittest.TestCase):
         self.assertEqual(target.read_text(), "#!/bin/sh\n")
         self.assertFalse(os.path.lexists(backup))
         self.assertEqual(audit.failures, 0)
+
+    def test_oversize_fragment_rotates_without_repair_read(self):
+        audit = poolhouse.AuditLog(self.log, max_bytes=400)
+        self.write(audit, 0, 1)
+        self.log.write_bytes(b"x" * 401)
+        with patch.object(poolhouse.os, "pread") as read:
+            self.write(audit, 1, 2)
+        read.assert_not_called()
+        self.assertEqual(audit.failures, 0)
+        self.assertEqual([r["tool"] for r in read_records(self.log)], ["1"])
+
+    def test_backup_inspection_error_keeps_records_and_retries(self):
+        for operation in ("open", "fstat"):
+            with self.subTest(operation=operation):
+                audit = poolhouse.AuditLog(self.log, max_bytes=400)
+                self.log.parent.mkdir(exist_ok=True)
+                backup = Path(f"{self.log}.1")
+                backup.write_bytes(b"{}\n")
+                backup.chmod(0o600)
+                original = getattr(os, operation)
+
+                def inspect(arg, *args, **kwargs):
+                    if operation == "open" and arg == backup.name:
+                        raise OSError(errno.EIO, "temporary read failure")
+                    result = original(arg, *args, **kwargs)
+                    if operation == "fstat" and result.st_ino == backup.stat().st_ino:
+                        raise OSError(errno.EIO, "temporary read failure")
+                    return result
+
+                with patch.object(poolhouse.os, operation, side_effect=inspect), redirect_stderr(io.StringIO()):
+                    self.write(audit, 0, 1)
+                self.assertEqual(audit.failures, 1)
+                self.assertTrue(audit.untidy)
+                self.assertEqual(backup.read_bytes(), b"{}\n")
+                self.write(audit, 1, 2)
+                self.assertFalse(audit.untidy)
+                self.assertEqual(backup.read_bytes(), b"{}\n")
 
     def test_rejects_zero_backups(self):
         with self.assertRaises(ValueError):

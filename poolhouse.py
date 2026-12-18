@@ -2,6 +2,7 @@
 
 import asyncio
 import contextvars
+import errno
 import hmac
 import json
 import logging
@@ -246,6 +247,9 @@ class AuditLog:
             if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
                 raise OSError("Audit file is not private")
             size = info.st_size
+            # Oversized files rotate without repair. Never allocate their size.
+            if size > self.max_bytes:
+                return fd, size
             tail = os.pread(fd, 1, size - 1) if size else b"\n"
             if len(tail) != 1:
                 raise OSError("Short read of the audit log's last byte")
@@ -300,8 +304,10 @@ class AuditLog:
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
         try:
             fd = os.open(name, flags, dir_fd=directory)
-        except OSError:
-            return False
+        except OSError as error:
+            if error.errno == errno.ELOOP:
+                return False
+            raise
         try:
             info = os.fstat(fd)
             same = (info.st_dev, info.st_ino) == (seen.st_dev, seen.st_ino)
@@ -310,10 +316,11 @@ class AuditLog:
             if info.st_size > self.max_bytes:
                 return False
             if stat.S_IMODE(info.st_mode) != 0o600:
-                os.fchmod(fd, 0o600)
+                try:
+                    os.fchmod(fd, 0o600)
+                except PermissionError:
+                    return False
             return True
-        except OSError:
-            return False
         finally:
             os.close(fd)
 
@@ -574,7 +581,7 @@ async def gateway(servers, environ, *, wait_ready=True, audit=None):
         for entry in servers.values()
         for client in entry["clients"]
         if re.fullmatch(
-            r"[0-9a-f]{64}", value := environ.get(f"POOLHOUSE_{client.upper()}", "")
+            r"[0-9a-f]{64}", value := environ.get(pass_name(client), "")
         )
     )
     for blocked in routes.values():
