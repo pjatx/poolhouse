@@ -1,9 +1,10 @@
 """A stdio MCP test child whose speed and silence the tests control.
 
-Usage: child.py LOG [--startup SECONDS] [--deaf MARKER]
+Usage: child.py LOG [--startup SECONDS] [--deaf MARKER] [--ping-exit yes]
 
 LOG collects one event per line. --startup sleeps before reading anything.
 --deaf stops reading stdin after initialisation while MARKER exists (once).
+--ping-exit exits, closing stdout, when a ping arrives.
 Tools: pid, wait {seconds} (runs aside so pings are still answered) and
 freeze {seconds} (blocks the whole child). resources/read of wait:SECONDS
 replies after that delay.
@@ -73,6 +74,8 @@ def handle(message):
         )
     elif method == "ping":
         log("ping")
+        if "--ping-exit" in OPTIONS:
+            os._exit(0)
         reply(id, {})
     elif method == "tools/list":
         reply(id, {"tools": TOOLS})

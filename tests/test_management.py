@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, patch
 import anyio
 import httpx
 from mcp.shared.message import SessionMessage
-from mcp.types import ErrorData, JSONRPCMessage, JSONRPCResponse
+from mcp.types import ErrorData, JSONRPCError, JSONRPCMessage, JSONRPCResponse
 
 import demo
 import management
@@ -248,6 +248,51 @@ class TestRecovery(unittest.IsolatedAsyncioTestCase):
             task.cancel()
             await asyncio.wait({task}, timeout=2)
             self.assertTrue(task.cancelled())
+
+    async def test_failed_start_cleans_up_before_retrying(self):
+        # The child rejects initialize, then ignores stdin EOF. The SDK's teardown
+        # waits 2 real seconds for it to leave, then terminates it; the startup
+        # deadline (1 real second) must not cut that short.
+        child = (
+            "import json,os,sys,time\n"
+            "open(sys.argv[1],'w').write(str(os.getpid()))\n"
+            "request=json.loads(sys.stdin.readline())\n"
+            "error={'code':-32603,'message':'Initialization failed'}\n"
+            "print(json.dumps({'jsonrpc':'2.0','id':request['id'],'error':error}),"
+            "flush=True)\n"
+            "time.sleep(30)\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            pidfile = Path(directory) / "pid"
+            process = poolhouse.StdioServerParameters(
+                command=sys.executable, args=["-c", child, str(pidfile)]
+            )
+            route = poolhouse.Route([b"test"])
+            errors = open(os.devnull, "w")
+            self.addCleanup(errors.close)
+            # The SDK warns when macOS refuses its process-group kill and falls back.
+            logging.disable(logging.WARNING)
+            self.addCleanup(logging.disable, logging.NOTSET)
+            with patch.object(poolhouse, "TIME_SCALE", 0.1):
+                began = time.monotonic()
+                task = asyncio.create_task(
+                    poolhouse.supervise(
+                        process, route, errors, retry_base=3600, startup_timeout=10
+                    )
+                )
+                try:
+                    async with asyncio.timeout(10):
+                        while route.state != "retrying":
+                            await asyncio.sleep(0.02)
+                    # The SDK's 2-second wait plus termination; not the child's 30.
+                    self.assertLess(time.monotonic() - began, 6)
+                    self.assertGreater(time.monotonic() - began, 1.5)
+                    pid = int(pidfile.read_text())
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(pid, 0)
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
 
     async def test_one_child_restarts_without_disturbing_others(self):
         entry = {
@@ -529,6 +574,25 @@ class TestDeadlines(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(before, f"init {pid}")
 
 
+    async def test_probe_that_meets_a_closed_pipe_restarts_the_child(self):
+        scale = 0.02
+        servers = {"brittle": self.child("brittle", "--ping-exit", "yes")}
+        async with self.serve(scale, servers) as http:
+            _, before = await self.call(http, "brittle", "pid")
+            # The call outlasts its deadline; the probe's ping makes the child exit.
+            message = "Server did not reply within its 60-second call_timeout"
+            self.assertEqual(
+                await self.call(http, "brittle", "wait", seconds=100 * scale),
+                (True, message),
+            )
+            while (await self.health(http))["brittle"] != {"state": "up", "restarts": 1}:
+                await asyncio.sleep(0.01)
+            self.assertIn("ping", self.events("brittle"))
+            error, after = await self.call(http, "brittle", "pid")
+            self.assertFalse(error)
+            self.assertNotEqual(after, before)
+
+
 class TestLateReplies(unittest.IsolatedAsyncioTestCase):
     """A reply to a request Poolhouse already gave up on can't end the session."""
 
@@ -573,3 +637,35 @@ class TestLateReplies(unittest.IsolatedAsyncioTestCase):
                 await retiring
             await self.reply(second)
             self.assertEqual((await other).tools, [])
+
+
+class TestProbe(unittest.IsolatedAsyncioTestCase):
+    async def test_error_reply_to_the_probe_keeps_the_child(self):
+        # -32000 is also the SDK's own connection-closed code; the child sent it.
+        child, reader = anyio.create_memory_object_stream(10)
+        writer, requests = anyio.create_memory_object_stream(10)
+        with patch.object(poolhouse, "TIME_SCALE", 0.01):
+            async with poolhouse.WatchedSession(reader, writer) as session:
+                session.call_timeout = 5
+                probe = asyncio.create_task(poolhouse.probe(session))
+                try:
+                    with self.assertRaises(poolhouse.DeadlineError):
+                        await session.list_tools()
+                    self.assertEqual(
+                        (await requests.receive()).message.root.method, "tools/list"
+                    )
+                    ping = (await requests.receive()).message.root
+                    self.assertEqual(ping.method, "ping")
+                    error = ErrorData(code=-32000, message="Server busy")
+                    reply = JSONRPCError(jsonrpc="2.0", id=ping.id, error=error)
+                    await child.send(SessionMessage(JSONRPCMessage(reply)))
+                    async with asyncio.timeout(2):
+                        while session.suspect.is_set() and not probe.done():
+                            await asyncio.sleep(0.01)
+                    await asyncio.sleep(0.05)
+                    self.assertFalse(probe.done())
+                    self.assertFalse(session.suspect.is_set())
+                    self.assertFalse(session.closed.is_set())
+                finally:
+                    probe.cancel()
+                    await asyncio.gather(probe, return_exceptions=True)

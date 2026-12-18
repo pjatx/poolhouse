@@ -6,7 +6,7 @@ import logging
 import os
 import re
 import time
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 
 import anyio
@@ -185,16 +185,19 @@ async def monitor(client, child, ping_interval=60):
 
 
 async def probe(client):
-    """Ping once per burst of call timeouts. Any reply from the child keeps it."""
+    """Ping once per burst of call timeouts. Any reply from the child keeps it.
+
+    A child may send any error code, including the SDK's connection-closed one, so
+    an error reply never ends it here. A closed transport ends it through `closed`.
+    """
     while True:
         await client.suspect.wait()
         try:
             await client.send_ping()
         except DeadlineError:
             raise
-        except McpError as error:
-            if error.error.code == types.CONNECTION_CLOSED:
-                raise
+        except McpError:
+            pass
         client.suspect.clear()
 
 
@@ -221,12 +224,16 @@ async def supervise(
         route.state = "starting"
         started = None
         try:
-            async with (
-                asyncio.timeout(startup_timeout * TIME_SCALE) as startup,
-                stdio_client(process, errlog=errors) as (reader, writer),
-            ):
-                session = WatchedSession(reader, writer)
-                async with session as client:
+            async with AsyncExitStack() as stack:
+                # Exited before the stack unwinds, so a missed startup deadline
+                # never cuts short the SDK's teardown of the child it spawned.
+                async with asyncio.timeout(startup_timeout * TIME_SCALE):
+                    reader, writer = await stack.enter_async_context(
+                        stdio_client(process, errlog=errors)
+                    )
+                    client = await stack.enter_async_context(
+                        WatchedSession(reader, writer)
+                    )
                     proxy = await create_proxy_server(client)
                     manager = StreamableHTTPSessionManager(
                         proxy,
@@ -238,19 +245,18 @@ async def supervise(
                             allowed_origins=[],
                         ),
                     )
-                    async with manager.run():
-                        startup.reschedule(None)
-                        client.call_timeout = call_timeout
-                        child = Child(manager)
-                        route.child = child
-                        route.state = "up"
-                        started = time.monotonic()
-                        route.ready.set()
-                        try:
-                            await watch(client, child)
-                        finally:
-                            route.child = None
-                            route.state = "down"
+                    await stack.enter_async_context(manager.run())
+                client.call_timeout = call_timeout
+                child = Child(manager)
+                route.child = child
+                route.state = "up"
+                started = time.monotonic()
+                route.ready.set()
+                try:
+                    await watch(client, child)
+                finally:
+                    route.child = None
+                    route.state = "down"
         except (
             OSError,
             TimeoutError,
