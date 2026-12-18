@@ -1,0 +1,28 @@
+{
+ "v": 1,
+ "ident": "DEV-1066",
+ "kind": "ui",
+ "summary": "The Setup section now leads with the local demo and matching sample process IDs, then five expandable steps from init to removal with JSON and TOML client snippets checked against the released CLI.",
+ "shots": [
+  {
+   "path": "screenshots/b-390.png",
+   "width": 390,
+   "alt": "Phone view of the demo-first setup section"
+  },
+  {
+   "path": "screenshots/b-1440.png",
+   "width": 1440,
+   "alt": "Desktop view of the demo and five setup steps"
+  },
+  {
+   "path": "screenshots/b-390-open.png",
+   "width": 390,
+   "alt": "Phone view with step 01 open"
+  }
+ ],
+ "clip": {
+  "sha256": "5974eaccc79878ab223bbbdaa2705696810af1c0c9be4b5f55a631ea3cdfb6be",
+  "seconds": 4.6,
+  "bytes": 236322
+ }
+}

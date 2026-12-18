@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1066-2cc1ba08-6904-4085-97ad-6955e084f95a",
+  "attempt_id": "0002",
+  "head_sha": "9f07660481d0d9ba27b1c5eff889ef38991f89c8",
+  "kind": "review",
+  "scope": "integration",
+  "verdict": "FAIL",
+  "cycle": 2,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 2,
+  "critical": 0,
+  "source": "reviews/integration-2.md",
+  "finding_titles": ["An earlier Copy button's timer clears a later copy announcement","Missing copy status region breaks the existing button reset"],
+  "finding_severities": [{"title":"An earlier Copy button's timer clears a later copy announcement","severity":"normal"},{"title":"Missing copy status region breaks the existing button reset","severity":"normal"}]
+}

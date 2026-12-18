@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1066-2cc1ba08-6904-4085-97ad-6955e084f95a",
+  "attempt_id": "0002",
+  "head_sha": "413adae18bed5bae5c3263442daf3cb83e419897",
+  "kind": "verification",
+  "cycle": 1,
+  "scope": "correction-copy-status",
+  "verdict": "PASS",
+  "details": "At 413adae18bed5bae5c3263442daf3cb83e419897: unittest suite 24 tests OK (unchanged since 8487d97, site-only diff); node --check site/poolhouse.js OK; headless Chromium on a local static server: two Copy clicks on one button produced #copyStatus mutations [message, \"\", message, \"\"] so repeats re-announce, button reset to Copy; at 8487d97 a click on a second button kept the newest result while the first reset; fixer Node harness confirmed one status timer and a missing #copyStatus no longer throws; no private paths in site/."
+}
