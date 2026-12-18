@@ -638,6 +638,52 @@ class TestAuditFile(unittest.TestCase):
         lines = self.log.read_text().splitlines()
         self.assertEqual([json.loads(line)["tool"] for line in lines], ["0", "3"])
 
+    def check_short_read_keeps_records(self, short):
+        audit = poolhouse.AuditLog(self.log, max_bytes=800, backups=2)
+        self.write(audit, 0, 2)
+        self.short_write_without_rollback(audit, 2)
+        self.assertEqual(audit.failures, 1)
+        before = self.log.read_bytes()
+        self.assertFalse(before.endswith(b"\n"))
+        restarted = poolhouse.AuditLog(self.log, max_bytes=800, backups=2)
+        real = os.pread
+        def pread(fd, length, offset):
+            return short(real, fd, length, offset)
+
+        with (
+            patch.object(poolhouse.os, "pread", side_effect=pread),
+            redirect_stderr(io.StringIO()) as errors,
+        ):
+            self.write(restarted, 3, 4)
+        self.assertEqual(restarted.failures, 1)
+        self.assertEqual(
+            errors.getvalue(),
+            "Poolhouse: audit log write failed; calls continue unrecorded.\n",
+        )
+        self.assertEqual(self.log.read_bytes(), before)
+        self.write(restarted, 4, 5)
+        self.assertEqual(restarted.failures, 1)
+        lines = self.log.read_text().splitlines()
+        self.assertEqual(
+            [json.loads(line)["tool"] for line in lines], ["0", "1", "4"]
+        )
+        self.assertEqual(self.log.stat().st_mode & 0o777, 0o600)
+        self.assertLessEqual(self.log.stat().st_size, 800)
+
+    def test_short_full_read_during_repair_keeps_complete_records(self):
+        self.check_short_read_keeps_records(
+            lambda real, fd, length, offset: (
+                real(fd, 10, offset) if length > 1 else real(fd, length, offset)
+            )
+        )
+
+    def test_empty_tail_read_during_repair_keeps_complete_records(self):
+        self.check_short_read_keeps_records(
+            lambda real, fd, length, offset: (
+                b"" if length == 1 else real(fd, length, offset)
+            )
+        )
+
     def test_refuses_directory_others_can_write(self):
         shared = self.root / "shared"
         shared.mkdir()

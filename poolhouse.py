@@ -196,9 +196,15 @@ class AuditLog:
                 raise OSError("Not a regular file")
             os.fchmod(fd, 0o600)
             size = info.st_size
-            if size and os.pread(fd, 1, size - 1) != b"\n":
+            tail = os.pread(fd, 1, size - 1) if size else b"\n"
+            if len(tail) != 1:
+                raise OSError("Short read of the audit log's last byte")
+            if tail != b"\n":
                 # A failed write left a fragment, perhaps before a restart.
-                size = os.pread(fd, size, 0).rfind(b"\n") + 1
+                content = os.pread(fd, size, 0)
+                if len(content) != size:
+                    raise OSError("Short read of the audit log")
+                size = content.rfind(b"\n") + 1
                 os.ftruncate(fd, size)
         except BaseException:
             os.close(fd)
