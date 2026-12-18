@@ -337,9 +337,10 @@ async def supervise(process, route, errors, *, retry_base=2, retry_limit=60):
         delay = min(retry_limit, delay * 2)
 
 
-def make_app(routes, registry_revision, audit=None):
+def make_app(routes, registry_revision, audit=None, passes=None):
     everyone = [pair for route in routes.values() for pair in route.grants.items()]
-    passes = frozenset(g.removeprefix(b"Bearer ").decode() for _, g in everyone)
+    if passes is None:
+        passes = frozenset(g.removeprefix(b"Bearer ").decode() for _, g in everyone)
 
     def owner(presented, grants):
         return next((c for c, g in grants if hmac.compare_digest(presented, g)), None)
@@ -414,6 +415,15 @@ def make_app(routes, registry_revision, audit=None):
 async def gateway(servers, environ, *, wait_ready=True, audit=None):
     routes = {}
     plans = prepare(servers, environ, blocked=routes) if servers else {}
+    # Redact every configured pass, including clients disabled as duplicates.
+    passes = frozenset(
+        value
+        for entry in servers.values()
+        for client in entry["clients"]
+        if re.fullmatch(
+            r"[0-9a-f]{64}", value := environ.get(f"POOLHOUSE_{client.upper()}", "")
+        )
+    )
     for blocked in routes.values():
         blocked.ready.set()
     async with (
@@ -427,7 +437,7 @@ async def gateway(servers, environ, *, wait_ready=True, audit=None):
         try:
             if wait_ready:
                 await asyncio.gather(*(route.ready.wait() for route in routes.values()))
-            yield make_app(routes, revision(servers), audit)
+            yield make_app(routes, revision(servers), audit, passes)
         finally:
             for task in tasks:
                 task.cancel()

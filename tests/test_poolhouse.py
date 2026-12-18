@@ -276,6 +276,29 @@ class TestAudit(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertNotIn(secret, text)
 
+    async def test_redacts_duplicated_client_passes(self):
+        builder = self.env["POOLHOUSE_BUILDER"]
+        duplicated = secrets.token_hex(32)
+        env = dict(self.env, POOLHOUSE_DUPONE=duplicated, POOLHOUSE_DUPTWO=duplicated)
+        entry = dict(self.servers["tools"], args=[str(FIXTURE), duplicated])
+        servers = {"tools": entry, "blocked": dict(entry, clients=["dupone", "duptwo"])}
+        async with (
+            asyncio.timeout(20),
+            poolhouse.gateway(servers, env, audit=poolhouse.AuditLog(self.log)) as app,
+        ):
+            transport = httpx.ASGITransport(app=app)
+            async with connect(transport, "tools", builder) as client:
+                listed = {tool.name for tool in (await client.list_tools()).tools}
+                self.assertIn("leak_" + duplicated, listed)
+                result = await client.call_tool("leak_" + duplicated)
+                self.assertFalse(result.isError)
+        records = read_records(self.log)
+        self.assertEqual([r["tool"] for r in records], ["unknown"])
+        for suffix in ("", ".1", ".2"):
+            file = Path(f"{self.log}{suffix}")
+            if file.exists():
+                self.assertNotIn(duplicated, file.read_text())
+
     async def exercise(self, audit):
         """Call a tool, get denied, and use a second route; return statuses."""
         builder = self.env["POOLHOUSE_BUILDER"]
