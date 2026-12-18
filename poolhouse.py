@@ -197,7 +197,7 @@ class AuditLog:
         except BaseException:
             os.close(fd)
             raise
-        return fd, info.st_size
+        return fd, info.st_size, (info.st_dev, info.st_ino)
 
     def rotate(self, directory):
         self.untidy = True
@@ -244,25 +244,27 @@ class AuditLog:
             directory = self.directory()
             fd = None
             try:
-                fd, size = self.open(directory)
+                fd, size, identity = self.open(directory)
                 if self.repair is not None:
-                    # An earlier short write could not be rolled back.
-                    if size > self.repair:
-                        os.ftruncate(fd, self.repair)
-                        size = self.repair
+                    # An earlier short write could not be rolled back. If the
+                    # active file has since been replaced, the fragment is gone.
+                    repaired, offset = self.repair
+                    if identity == repaired and size > offset:
+                        os.ftruncate(fd, offset)
+                        size = offset
                     self.repair = None
                 if size and size + len(line) > self.max_bytes:
                     os.close(fd)
                     fd = None
                     self.rotate(directory)
-                    fd, size = self.open(directory)
+                    fd, size, identity = self.open(directory)
                 if self.untidy:
                     self.tidy(directory)
                 if os.write(fd, line) != len(line):
                     try:
                         os.ftruncate(fd, size)
                     except OSError:
-                        self.repair = size
+                        self.repair = (identity, size)
                         raise
                     raise OSError("Short write")
             finally:

@@ -587,6 +587,28 @@ class TestAuditFile(unittest.TestCase):
         lines = self.log.read_text().splitlines()
         self.assertEqual([json.loads(line)["tool"] for line in lines], ["0", "2"])
 
+    def test_pending_repair_leaves_replaced_active_file_intact(self):
+        audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
+        self.write(audit, 0, 1)
+        self.short_write_without_rollback(audit, 1)
+        self.assertIsNotNone(audit.repair)
+        replacement = self.log.parent / "replacement"
+        records = [
+            {"time": "2026-01-01T00:00:00Z", "tool": "a", "outcome": "success"},
+            {"time": "2026-01-01T00:00:01Z", "tool": "b", "outcome": "success"},
+        ]
+        fd = os.open(replacement, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            handle.writelines(json.dumps(r) + "\n" for r in records)
+        os.replace(replacement, self.log)
+        self.write(audit, 2, 3)
+        self.assertIsNone(audit.repair)
+        self.assertEqual(audit.failures, 1)
+        lines = self.log.read_text().splitlines()
+        parsed = [json.loads(line) for line in lines]
+        self.assertEqual(parsed[:2], records)
+        self.assertEqual([r["tool"] for r in parsed], ["a", "b", "2"])
+
     def test_failing_repair_skips_record_until_it_succeeds(self):
         audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
         self.write(audit, 0, 1)
