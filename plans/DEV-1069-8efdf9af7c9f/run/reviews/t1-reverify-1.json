@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1069-4d264fd2-73a0-4dbd-9a0a-8efdf9af7c9f",
+  "attempt_id": "0001",
+  "head_sha": "37776090daf983f9a3c9d1e312886a4961bb3268",
+  "kind": "review",
+  "scope": "task:poolhouse-ghx",
+  "verdict": "FAIL",
+  "cycle": 2,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 2,
+  "critical": 1,
+  "source": "reviews/t1-reverify-1.md",
+  "finding_titles": [
+    "Failed rotation retains a wide, oversized backup",
+    "A failed short-write rollback corrupts the next record"
+  ],
+  "finding_severities": [
+    {
+      "title": "Failed rotation retains a wide, oversized backup",
+      "severity": "critical"
+    },
+    {
+      "title": "A failed short-write rollback corrupts the next record",
+      "severity": "normal"
+    }
+  ],
+  "plan_verifications": [
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-1",
+      "binding_sha256": "2abe08d625d241ecb1657e2a1771e9efb612bb0a3e909100fc3277832406a7e6",
+      "verification": "The two-route gateway probe recorded an advertised name only on its own route and logged unknown for that name on the other route and for an advertised name containing a configured pass. The gateway content test also excluded invented and pass-only names from the active log and backups."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-3",
+      "binding_sha256": "2abe08d625d241ecb1657e2a1771e9efb612bb0a3e909100fc3277832406a7e6",
+      "verification": "Active opens and rotation reopens share O_NONBLOCK and O_NOFOLLOW and validate the descriptor with fstat before fchmod or write. Real FIFOs with and without readers were refused without chmod or write, and the gateway failure test preserved both routes and the normal denial."
+    }
+  ]
+}
