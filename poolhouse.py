@@ -166,13 +166,29 @@ class AuditLog:
             raise ValueError("Keep at least one backup")
         self.path = Path(path)
         self.max_bytes = max_bytes
-        self.names = [self.path, *(f"{self.path}.{n}" for n in range(1, backups + 1))]
+        base = self.path.name
+        self.names = [base, *(f"{base}.{n}" for n in range(1, backups + 1))]
         self.failures = 0
         self.untidy = True
+        self.repair = None
 
-    def open(self):
+    def directory(self):
+        """Open the log's directory once so later steps can't be redirected."""
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+        fd = os.open(self.path.parent, flags)
+        try:
+            info = os.fstat(fd)
+            private = info.st_uid == os.geteuid() and not info.st_mode & 0o002
+            if not stat.S_ISDIR(info.st_mode) or not private:
+                raise OSError("Audit directory is not private")
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+
+    def open(self, directory):
         flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
-        fd = os.open(self.path, flags, 0o600)
+        fd = os.open(self.names[0], flags, 0o600, dir_fd=directory)
         try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode):
@@ -183,16 +199,16 @@ class AuditLog:
             raise
         return fd, info.st_size
 
-    def rotate(self):
+    def rotate(self, directory):
         self.untidy = True
         for older, newer in reversed(list(pairwise(self.names))):
             try:
-                os.lstat(older)
+                os.lstat(older, dir_fd=directory)
             except FileNotFoundError:
                 continue
-            os.replace(older, newer)
+            os.replace(older, newer, src_dir_fd=directory, dst_dir_fd=directory)
 
-    def tidy(self):
+    def tidy(self, directory):
         """Keep every backup a private regular file within the size limit.
 
         A backup that cannot be narrowed is removed. Every backup is examined
@@ -202,16 +218,16 @@ class AuditLog:
         for name in self.names[1:]:
             try:
                 try:
-                    info = os.lstat(name)
+                    info = os.lstat(name, dir_fd=directory)
                 except FileNotFoundError:
                     continue
                 if not stat.S_ISREG(info.st_mode) or info.st_size > self.max_bytes:
-                    os.unlink(name)
+                    os.unlink(name, dir_fd=directory)
                 elif stat.S_IMODE(info.st_mode) != 0o600:
                     try:
-                        os.chmod(name, 0o600)
+                        os.chmod(name, 0o600, dir_fd=directory)
                     except OSError:
-                        os.unlink(name)
+                        os.unlink(name, dir_fd=directory)
             except OSError as error:
                 failure = error
         if failure:
@@ -225,21 +241,36 @@ class AuditLog:
             if len(line) > self.max_bytes:
                 raise OSError("Record too long")
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            fd, size = self.open()
+            directory = self.directory()
+            fd = None
             try:
+                fd, size = self.open(directory)
+                if self.repair is not None:
+                    # An earlier short write could not be rolled back.
+                    if size > self.repair:
+                        os.ftruncate(fd, self.repair)
+                        size = self.repair
+                    self.repair = None
                 if size and size + len(line) > self.max_bytes:
                     os.close(fd)
                     fd = None
-                    self.rotate()
-                    fd, size = self.open()
+                    self.rotate(directory)
+                    fd, size = self.open(directory)
                 if self.untidy:
-                    self.tidy()
+                    self.tidy(directory)
                 if os.write(fd, line) != len(line):
-                    os.ftruncate(fd, size)
+                    try:
+                        os.ftruncate(fd, size)
+                    except OSError:
+                        self.repair = size
+                        raise
                     raise OSError("Short write")
             finally:
-                if fd is not None:
-                    os.close(fd)
+                try:
+                    if fd is not None:
+                        os.close(fd)
+                finally:
+                    os.close(directory)
         except OSError:
             self.failures += 1
             if self.failures == 1:

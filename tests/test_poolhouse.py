@@ -276,6 +276,52 @@ class TestAudit(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertNotIn(secret, text)
 
+    async def test_overlapping_calls_from_two_clients(self):
+        builder = self.env["POOLHOUSE_BUILDER"]
+        reviewer = self.env["POOLHOUSE_REVIEWER"]
+        self.servers["shared"] = dict(self.servers["tools"], clients=["reviewer"])
+        audit = poolhouse.AuditLog(self.log)
+        with patch.object(poolhouse, "CALL_TIMEOUT", 2):
+            async with (
+                asyncio.timeout(30),
+                poolhouse.gateway(self.servers, self.env, audit=audit) as app,
+            ):
+                transport = httpx.ASGITransport(app=app)
+                async with (
+                    connect(transport, "tools", builder) as first,
+                    connect(transport, "shared", reviewer) as second,
+                ):
+                    for client in (first, second):
+                        await client.list_tools()
+                    await asyncio.gather(
+                        first.call_tool("slow"),
+                        second.call_tool("slow"),
+                        first.call_tool("ok", {"value": "x"}),
+                        second.call_tool("fail", {"value": "x"}),
+                        second.call_tool("ok", {"value": "x"}),
+                    )
+        self.assertEqual(audit.failures, 0)
+        records = [
+            (r["client"], r["route"], r["tool"], r["outcome"])
+            for r in read_records(self.log)
+        ]
+        # The quick calls finished while both slow calls were still running.
+        self.assertCountEqual(
+            records[:3],
+            [
+                ("builder", "tools", "ok", "success"),
+                ("reviewer", "shared", "fail", "failure"),
+                ("reviewer", "shared", "ok", "success"),
+            ],
+        )
+        self.assertCountEqual(
+            records[3:],
+            [
+                ("builder", "tools", "slow", "timeout"),
+                ("reviewer", "shared", "slow", "timeout"),
+            ],
+        )
+
     async def test_redacts_duplicated_client_passes(self):
         builder = self.env["POOLHOUSE_BUILDER"]
         duplicated = secrets.token_hex(32)
@@ -519,6 +565,92 @@ class TestAuditFile(unittest.TestCase):
         self.assertEqual(audit.failures, 1)
         self.assertEqual([r["tool"] for r in read_records(self.log)], ["0", "2"])
 
+    def short_write_without_rollback(self, audit, start):
+        real = os.write
+        with (
+            patch.object(poolhouse.os, "write", lambda fd, b: real(fd, b[:10])),
+            patch.object(
+                poolhouse.os, "ftruncate", side_effect=OSError(errno.EIO, "x")
+            ),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.write(audit, start, start + 1)
+
+    def test_failed_rollback_is_repaired_on_next_record(self):
+        audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
+        self.write(audit, 0, 1)
+        self.short_write_without_rollback(audit, 1)
+        self.assertIsNotNone(audit.repair)
+        self.write(audit, 2, 3)
+        self.assertIsNone(audit.repair)
+        self.assertEqual(audit.failures, 1)
+        lines = self.log.read_text().splitlines()
+        self.assertEqual([json.loads(line)["tool"] for line in lines], ["0", "2"])
+
+    def test_failing_repair_skips_record_until_it_succeeds(self):
+        audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
+        self.write(audit, 0, 1)
+        self.short_write_without_rollback(audit, 1)
+        with (
+            patch.object(
+                poolhouse.os, "ftruncate", side_effect=OSError(errno.EIO, "x")
+            ),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.write(audit, 2, 3)
+        self.assertEqual(audit.failures, 2)
+        self.assertIsNotNone(audit.repair)
+        self.assertNotIn(b'"2"', self.log.read_bytes())
+        self.write(audit, 3, 4)
+        self.assertIsNone(audit.repair)
+        self.assertEqual(audit.failures, 2)
+        lines = self.log.read_text().splitlines()
+        self.assertEqual([json.loads(line)["tool"] for line in lines], ["0", "3"])
+
+    def test_refuses_directory_others_can_write(self):
+        shared = self.root / "shared"
+        shared.mkdir()
+        shared.chmod(0o777)
+        audit = poolhouse.AuditLog(shared / "calls.log")
+        with redirect_stderr(io.StringIO()) as errors:
+            self.write(audit, 0, 2)
+        self.assertEqual(audit.failures, 2)
+        self.assertEqual(
+            errors.getvalue(),
+            "Poolhouse: audit log write failed; calls continue unrecorded.\n",
+        )
+        self.assertEqual(os.listdir(shared), [])
+        shared.chmod(0o770)
+        self.write(audit, 2, 3)
+        self.assertEqual(audit.failures, 2)
+        self.assertEqual([r["tool"] for r in read_records(audit.path)], ["2"])
+
+    def test_operations_stay_in_opened_directory(self):
+        audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
+        self.write(audit, 0, 3)
+        moved, real, swapped = self.root / "moved", os.lstat, []
+
+        def swap_then_lstat(name, *args, **kwargs):
+            # Replace the log's directory after record has opened it.
+            if not swapped:
+                swapped.append(name)
+                os.rename(self.log.parent, moved)
+                self.log.parent.mkdir(mode=0o700)
+            return real(name, *args, **kwargs)
+
+        with patch.object(poolhouse.os, "lstat", side_effect=swap_then_lstat):
+            self.write(audit, 3, 4)
+        self.assertEqual(len(swapped), 1)
+        self.assertEqual(audit.failures, 0)
+        self.assertEqual(os.listdir(self.log.parent), [])
+        self.assertEqual(
+            [r["tool"] for r in read_records(moved / "calls.log")],
+            ["0", "1", "2", "3"],
+        )
+        self.assertEqual(
+            (moved / "calls.log").read_text().count("\n"), 1, "rotated in place"
+        )
+
     def test_setup_failure_closes_descriptor(self):
         audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
         real, opened = os.open, []
@@ -533,7 +665,9 @@ class TestAuditFile(unittest.TestCase):
             redirect_stderr(io.StringIO()),
         ):
             self.write(audit, 0, 2)
-        self.assertEqual(audit.failures, len(opened), 2)
+        # Each record opens the directory and then the file.
+        self.assertEqual(len(opened), 2 * audit.failures)
+        self.assertEqual(audit.failures, 2)
         for fd in opened:
             with self.assertRaises(OSError):
                 os.fstat(fd)
@@ -566,7 +700,7 @@ class TestAuditFile(unittest.TestCase):
         moved, real, injected = Path(f"{self.log}.2"), os.lstat, []
 
         def fail_once(name, *args, **kwargs):
-            if Path(name) == moved and not injected:
+            if name == moved.name and not injected:
                 injected.append(name)
                 raise OSError(errno.EIO, "transient metadata failure")
             return real(name, *args, **kwargs)
@@ -590,7 +724,7 @@ class TestAuditFile(unittest.TestCase):
         self.assertEqual(audit.failures, 1)
         for name in audit.names:
             with suppress(FileNotFoundError):
-                info = os.lstat(name)
+                info = os.lstat(self.log.parent / name)
                 self.assertTrue(stat.S_ISREG(info.st_mode), name)
                 self.assertLessEqual(info.st_size, audit.max_bytes, name)
                 self.assertEqual(stat.S_IMODE(info.st_mode), 0o600, name)
@@ -643,7 +777,7 @@ class TestAuditFile(unittest.TestCase):
             return False
 
         def fail_once(name, *args, **kwargs):
-            if Path(name) == target and not injected and rotating():
+            if name == target.name and not injected and rotating():
                 injected.append(name)
                 raise OSError(errno.EIO, "transient metadata failure")
             return real(name, *args, **kwargs)
@@ -669,7 +803,7 @@ class TestAuditFile(unittest.TestCase):
         after = {"": ["10"], ".1": ["6", "7", "8"], ".2": ["3", "4", "5"]}
         self.assertEqual(self.generations(), after)
         for name in audit.names:
-            info = os.lstat(name)
+            info = os.lstat(self.log.parent / name)
             self.assertTrue(stat.S_ISREG(info.st_mode), name)
             self.assertLessEqual(info.st_size, audit.max_bytes, name)
             self.assertEqual(stat.S_IMODE(info.st_mode), 0o600, name)
