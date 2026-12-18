@@ -146,11 +146,34 @@ The `hermes-work` settings name the server `reference`. A hyphenated profile tak
 
 Poolhouse rejects a registry in which one profile uses the same alias for two servers, or two profile names share a pass name, such as `hermes-work` and `hermes_work`.
 
+## Give a slow server more time
+
+Each registry entry can set two deadlines in whole seconds, from 1 to 3600.
+
+- `startup_timeout` covers launching the command and the MCP handshake. The default is 30.
+- `call_timeout` bounds each request Poolhouse sends to the server. The default is 60. The first tool call after a server starts can also need a tool-list request, so it can take up to twice as long.
+
+```json
+{
+  "reports": {
+    "command": "reports-mcp",
+    "clients": ["editor"],
+    "startup_timeout": 90,
+    "call_timeout": 300
+  }
+}
+```
+
+Poolhouse rejects other values when you add a file and when the gateway starts. A rejected import leaves the registry unchanged. Restart the gateway to apply a change.
+
 ## What happens on failure?
 
 | Event | What happens |
 | --- | --- |
 | A child exits, fails to start or stops answering an idle health check | Its route returns 503 while unavailable. Poolhouse retries that child after 2, 4, 8 seconds and so on, up to 60 seconds. Other children keep running. |
+| A child doesn't finish starting within its `startup_timeout` | The start counts as failed. Poolhouse stops that copy and retries it on the same schedule. |
+| A call runs past its `call_timeout` | That caller gets an error: a tool call returns an error result and other requests return a JSON-RPC error. Poolhouse doesn't resend the request. It pings the child, and if the child answers, the child keeps running along with its other calls. A late result is discarded. |
+| A child stops answering while calls keep arriving | When a call times out and the ping gets no answer within 10 seconds, Poolhouse restarts that child even under traffic. Its route returns 503 until it is back. Other children keep running. |
 | A required setting is absent or a client pass is invalid | The affected route stays disabled. Check the client passes and required variables, then restart. |
 | A tool call is in progress during a restart | It may fail. Poolhouse doesn't replay it. Check whether a write landed before retrying. |
 | The gateway exits while installed | Linux systemd waits 30 seconds before relaunching it. macOS launchd throttles repeated starts to 30-second intervals. On each start it reloads the saved registry and startup environment and starts a fresh copy of each configured server. |

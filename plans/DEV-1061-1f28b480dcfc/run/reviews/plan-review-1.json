@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1061-2a07201f-2991-4daa-a0cf-1f28b480dcfc",
+  "attempt_id": "0001",
+  "head_sha": "ef0a02c076372c1cc8ba2a1c3ecfcf0f10f06d8d",
+  "kind": "review",
+  "scope": "plan",
+  "verdict": "FAIL",
+  "cycle": 1,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 6,
+  "critical": 2,
+  "source": "reviews/plan-review-1.md",
+  "finding_titles": [
+    "The SDK read timeout does not bound the request write",
+    "A response racing its deadline can close a healthy session",
+    "Tool timeout errors have a different wire shape and the probe needs independent ownership",
+    "A single startup timer must respect SDK context-manager ownership and cleanup time",
+    "One caller-visible tool operation can consume two child request budgets",
+    "The proposed fixtures leave deadline boundaries and concurrent responsiveness under-tested"
+  ],
+  "finding_severities": [
+    {"title": "The SDK read timeout does not bound the request write", "severity": "critical"},
+    {"title": "A response racing its deadline can close a healthy session", "severity": "critical"},
+    {"title": "Tool timeout errors have a different wire shape and the probe needs independent ownership", "severity": "normal"},
+    {"title": "A single startup timer must respect SDK context-manager ownership and cleanup time", "severity": "normal"},
+    {"title": "One caller-visible tool operation can consume two child request budgets", "severity": "normal"},
+    {"title": "The proposed fixtures leave deadline boundaries and concurrent responsiveness under-tested", "severity": "normal"}
+  ],
+  "approach": "retained",
+  "plan_path": "plans/DEV-1061-1f28b480dcfc/plan.md",
+  "plan_sha256": "3883565bdb3b8ea77e6e0e460680a68f1e7afe9f45dc5b9071deb41c7d1357ef",
+  "critical_corrections": [
+    {"id": "PL-1", "correction": "Phase-aware full-request deadline"},
+    {"id": "PL-2", "correction": "Tolerate retired response streams locally"}
+  ]
+}

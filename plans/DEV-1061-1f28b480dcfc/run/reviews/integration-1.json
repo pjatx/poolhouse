@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1061-2a07201f-2991-4daa-a0cf-1f28b480dcfc",
+  "attempt_id": "0001",
+  "head_sha": "d4932a3ee31a1c76c9953c4560baba52241f20bb",
+  "kind": "review",
+  "scope": "integration",
+  "verdict": "PASS",
+  "cycle": 1,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 0,
+  "critical": 0,
+  "source": "reviews/integration-1.md",
+  "finding_titles": [],
+  "finding_severities": [],
+  "plan_verifications": [
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-1",
+      "binding_sha256": "fafa322adb5aa7c98b543b75f319cff60b026b2012159496a21461c79595b93d",
+      "verification": "poolhouse.py:122-142 and 230-249 use the startup phase budget and wrap the complete running request including the write handoff, with a distinct ping budget; tests/test_management.py:434-506 and 541-575 passed for independent budgets and blocked writes."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-2",
+      "binding_sha256": "fafa322adb5aa7c98b543b75f319cff60b026b2012159496a21461c79595b93d",
+      "verification": "poolhouse.py:144-148 handles retired response-stream errors locally; tests/test_management.py:616-638 passed and the additional forced mid-routing check confirmed an unrelated request completed with the session open."
+    }
+  ]
+}

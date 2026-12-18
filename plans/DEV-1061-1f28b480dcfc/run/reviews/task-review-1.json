@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1061-2a07201f-2991-4daa-a0cf-1f28b480dcfc",
+  "attempt_id": "0001",
+  "head_sha": "46b7f8c8f89d2e53860e1f158ac4f7c129e58a43",
+  "kind": "review",
+  "scope": "task:poolhouse-gx3",
+  "verdict": "FAIL",
+  "cycle": 1,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 2,
+  "critical": 2,
+  "source": "reviews/task-review-1.md",
+  "finding_titles": [
+    "Startup deadline can interrupt cleanup and prevent a replacement",
+    "A correlated ping error can restart a responsive child"
+  ],
+  "finding_severities": [
+    {
+      "title": "Startup deadline can interrupt cleanup and prevent a replacement",
+      "severity": "critical"
+    },
+    {
+      "title": "A correlated ping error can restart a responsive child",
+      "severity": "critical"
+    }
+  ],
+  "plan_verifications": [
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-1",
+      "binding_sha256": "fafa322adb5aa7c98b543b75f319cff60b026b2012159496a21461c79595b93d",
+      "verification": "poolhouse.py:122-142,224-243 and tests/test_management.py:389-418,420-461,496-529 implement and exercise phase-aware local full-request deadline including blocked write handoff, with the SDK read timer disabled."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-2",
+      "binding_sha256": "fafa322adb5aa7c98b543b75f319cff60b026b2012159496a21461c79595b93d",
+      "verification": "poolhouse.py:144-148 and tests/test_management.py:552-575 tolerate only retired-response routing errors and preserve unrelated in-flight replies; disabling the wrapper in memory independently makes the boundary test fail."
+    }
+  ]
+}
