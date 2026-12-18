@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1061-2a07201f-2991-4daa-a0cf-1f28b480dcfc",
+  "attempt_id": "0001",
+  "head_sha": "d4932a3ee31a1c76c9953c4560baba52241f20bb",
+  "kind": "verification",
+  "cycle": 1,
+  "scope": "combined-diff-pr5",
+  "verdict": "PASS",
+  "details": "Trial merge of d4932a3 with PR #5 head b525c53 in a throwaway worktree (removed afterwards): textual conflicts in poolhouse.py (supervise signature, gateway loop) and tests/test_management.py (imports, adjacent new test classes). poolhouse.py resolved by keeping both sides (supervise takes startup_timeout, call_timeout and authority; gateway passes authority and deadlines). On that combined poolhouse.py, PR #5's test files pass (38 tests OK) and this branch's test files pass except test_status_is_not_fooled_by_another_gateway, a base test PR #5 rewrites for instance identity; the release merge takes PR #5's version of it. Demo passes."
+}

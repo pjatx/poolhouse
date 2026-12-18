@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1061-2a07201f-2991-4daa-a0cf-1f28b480dcfc",
+  "attempt_id": "0001",
+  "head_sha": "d4932a3ee31a1c76c9953c4560baba52241f20bb",
+  "kind": "verification",
+  "cycle": 1,
+  "scope": "acceptance-P1-P2",
+  "verdict": "PASS",
+  "details": "At d4932a3 on the run branch: uv run --locked python -m unittest discover -s tests (35 tests OK, 37.1 s) and uv run --locked demo.py (two clients, one PID) pass. P1: TestRegistry.test_deadline_fields (defaults, 60/120, 1/3600 accepted; 0, negative, float, string, bool, null, 3601 rejected; invalid edit leaves registry bytes unchanged), TestDeadlines.test_startup_deadline (startup 60 vs default 30 on an accelerated clock, mixed budgets) and test_slow_call_keeps_a_responsive_child (call 120 vs default 60). P2: slow responsive child stays up with one execution and same PID, silent child restarts under continuing traffic, blocked-stdin child gets bounded errors and recovers, sibling keeps serving, late replies dropped without closing the session. Bound corrections PL-1/PL-2 verified by task reverify and integration review."
+}

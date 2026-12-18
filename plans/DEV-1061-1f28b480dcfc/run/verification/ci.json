@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1061-2a07201f-2991-4daa-a0cf-1f28b480dcfc",
+  "attempt_id": "0001",
+  "head_sha": "e4e1a416ebad68618e4cc387c880c01a2d17be3e",
+  "kind": "verification",
+  "cycle": 1,
+  "scope": "ci",
+  "verdict": "PASS",
+  "details": "PR #10 marked ready at the final head e4e1a41; ship-it-run ci-wait 10 returned passed. Run 50259491820 (pull_request, head e4e1a41) completed with job ci: success (locked unittest suite and demo on ubuntu-latest). A duplicate run 50261786964 started by the ready event on the same head was still in progress when this was written."
+}

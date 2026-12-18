@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1061-2a07201f-2991-4daa-a0cf-1f28b480dcfc",
+  "attempt_id": "0001",
+  "head_sha": "e4e1a416ebad68618e4cc387c880c01a2d17be3e",
+  "kind": "review",
+  "scope": "integration",
+  "verdict": "PASS",
+  "cycle": 2,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 0,
+  "critical": 0,
+  "source": "reviews/integration-reverify-2.md",
+  "finding_titles": [],
+  "finding_severities": [],
+  "plan_verifications": [
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-1",
+      "binding_sha256": "fafa322adb5aa7c98b543b75f319cff60b026b2012159496a21461c79595b93d",
+      "verification": "poolhouse.py:122-142,230-252 preserve the disabled SDK read deadline, complete request scope including the write handoff, startup phase budget and separate running call/ping budgets; tests/test_management.py:434-506,541-575 passed, including the blocked-write recovery."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-2",
+      "binding_sha256": "fafa322adb5aa7c98b543b75f319cff60b026b2012159496a21461c79595b93d",
+      "verification": "poolhouse.py:144-154 catches retired-stream BrokenResourceError/ClosedResourceError locally and retains session-close signalling; tests/test_management.py:616-639 passed, and the forced selected-stream deadline race confirmed an unrelated request completed with the session still open."
+    }
+  ]
+}

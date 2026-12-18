@@ -46,7 +46,7 @@ class TestConfiguration(unittest.TestCase):
         servers = registry()
         servers["poolside"]["env"] = ["EXAMPLE_REGION"]
         plans = poolhouse.prepare(servers, env)
-        command, _ = plans["/servers/poolside/mcp"]
+        command, _, _ = plans["/servers/poolside/mcp"]
         self.assertEqual(command.env, {"EXAMPLE_REGION": "north"})
         servers["poolside"]["env"] = ["POOLHOUSE_BUILDER"]
         with self.assertRaises(ValueError):
@@ -214,8 +214,11 @@ class TestProfiles(unittest.TestCase):
             "POOLHOUSE_HERMES_WORK": secrets.token_hex(32),
             "POOLHOUSE_CODEX_CI": secrets.token_hex(32),
         }
+        servers["docs"]["call_timeout"] = 300
         plans = poolhouse.prepare(servers, env)
-        grants = {path: set(grants) for path, (_, grants) in plans.items()}
+        self.assertEqual(plans["/servers/docs/mcp"][2]["call_timeout"], 300)
+        self.assertEqual(plans["/servers/wiki/mcp"][2]["call_timeout"], 60)
+        grants = {path: set(grants) for path, (_, grants, _) in plans.items()}
         bearer = {k: f"Bearer {v}".encode() for k, v in env.items()}
         self.assertEqual(
             grants,
