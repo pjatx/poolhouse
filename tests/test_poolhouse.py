@@ -446,6 +446,7 @@ class TestAuditFile(unittest.TestCase):
         wide.chmod(0o644)
         with (
             patch.object(poolhouse.os, "chmod", side_effect=PermissionError),
+            patch.object(poolhouse.os, "unlink", side_effect=PermissionError),
             redirect_stderr(io.StringIO()),
         ):
             self.write(audit, 3, 4)
@@ -455,6 +456,27 @@ class TestAuditFile(unittest.TestCase):
         self.write(audit, 4, 5)
         self.assertEqual(large.stat().st_mode & 0o777, 0o600)
         self.assertEqual(audit.failures, 1)
+
+    def test_failed_chmod_during_rotation_leaves_backups_private(self):
+        self.write(poolhouse.AuditLog(self.log, max_bytes=400), 0, 3)
+        oversized, wide = Path(f"{self.log}.1"), Path(f"{self.log}.2")
+        oversized.write_bytes(b"x" * 1000)
+        wide.write_text("{}\n")
+        for backup in (oversized, wide):
+            backup.chmod(0o644)
+        audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=3)
+        with patch.object(poolhouse.os, "chmod", side_effect=PermissionError):
+            self.write(audit, 3, 4)
+        self.assertFalse(Path(f"{self.log}.2").exists())
+        self.assertFalse(Path(f"{self.log}.3").exists())
+        for generation in self.log.parent.iterdir():
+            info = generation.stat()
+            self.assertEqual(info.st_mode & 0o777, 0o600, generation)
+            self.assertLessEqual(info.st_size, audit.max_bytes, generation)
+        self.assertEqual(
+            [r["tool"] for r in read_records(self.log)], ["0", "1", "2", "3"]
+        )
+        self.assertEqual(audit.failures, 0)
 
     def test_rejects_zero_backups(self):
         with self.assertRaises(ValueError):

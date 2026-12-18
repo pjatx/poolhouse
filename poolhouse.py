@@ -190,14 +190,28 @@ class AuditLog:
                 os.replace(older, newer)
 
     def tidy(self):
-        """Keep every backup a private regular file within the size limit."""
+        """Keep every backup a private regular file within the size limit.
+
+        A backup that cannot be narrowed is removed. Every backup is examined
+        even after a failure; any failure leaves the log untidy for a retry.
+        """
+        failure = None
         for name in self.names[1:]:
-            if os.path.lexists(name):
+            try:
+                if not os.path.lexists(name):
+                    continue
                 info = os.lstat(name)
                 if not stat.S_ISREG(info.st_mode) or info.st_size > self.max_bytes:
                     os.unlink(name)
-                else:
-                    os.chmod(name, 0o600)
+                elif stat.S_IMODE(info.st_mode) != 0o600:
+                    try:
+                        os.chmod(name, 0o600)
+                    except OSError:
+                        os.unlink(name)
+            except OSError as error:
+                failure = error
+        if failure:
+            raise failure
         self.untidy = False
 
     def record(self, **fields):
