@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
-  "run_id": "DEV-1066-0c5d98a3-fd67-4465-982f-a0d7299f0ff6",
-  "attempt_id": "0001",
-  "head_sha": "c2d2e11a1f620ab5dcf9c119f1c3386a03e6f7ef",
+  "run_id": "DEV-1066-2cc1ba08-6904-4085-97ad-6955e084f95a",
+  "attempt_id": "0002",
+  "head_sha": "8487d97322a1688e717a347d257463efee6ef076",
   "kind": "review",
   "scope": "integration",
   "verdict": "PASS",
-  "cycle": 1,
+  "cycle": 3,
   "reviewer": "openai codex gpt-6.2-sol high",
   "findings": 0,
   "critical": 0,
-  "source": "reviews/integration-1.md",
+  "source": "reviews/integration-3.md",
   "finding_titles": [],
   "finding_severities": []
 }
