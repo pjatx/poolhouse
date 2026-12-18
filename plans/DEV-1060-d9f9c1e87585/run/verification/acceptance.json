@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1060-5591b008-5ad0-4419-bb7f-d9f9c1e87585",
+  "attempt_id": "0001",
+  "head_sha": "680261c210db5a10b5d394ee58caea1609f4e36a",
+  "kind": "verification",
+  "cycle": 1,
+  "scope": "acceptance-P1-P2",
+  "verdict": "PASS",
+  "details": "Fresh clone at 680261c: locked unittest discovery 36 tests OK (includes live loopback: two aliases same child PID; ungranted registered profile 401 while its own route works) and demo.py OK. CLI driver with a synthetic map-form registry: config for editor, hermes-work and codex-ci in JSON/TOML/YAML keyed by each alias with its own POOLHOUSE_* variable on the shared docs URL; no pass or upstream value in output; add of an ambiguous alias and of a colliding pass name exit 1 with name-only messages and leave the registry byte-identical; legacy examples/local.json config (default/json/toml/yaml) for both clients plus list byte-identical between base and head (61 lines). Head 63cb84b adds only plans/ artifacts."
+}

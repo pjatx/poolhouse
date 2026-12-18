@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1060-5591b008-5ad0-4419-bb7f-d9f9c1e87585",
+  "attempt_id": "0001",
+  "head_sha": "c0c7cc11664737a2425939d0caf654851d7aa4d6",
+  "kind": "review",
+  "scope": "plan",
+  "verdict": "FAIL",
+  "cycle": 1,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 5,
+  "critical": 0,
+  "source": "reviews/plan-review-1.md",
+  "finding_titles": [
+    "Explicit discovery sources still reject valid hyphenated profiles",
+    "Init previews do not check collisions against saved profiles and aliases",
+    "DEV-1062 positional command compatibility needs an explicit integration check",
+    "Live route verification should consume the generated alias settings",
+    "Validation and legacy regression coverage should pin the collision boundaries"
+  ],
+  "finding_severities": [
+    {
+      "title": "Explicit discovery sources still reject valid hyphenated profiles",
+      "severity": "normal"
+    },
+    {
+      "title": "Init previews do not check collisions against saved profiles and aliases",
+      "severity": "normal"
+    },
+    {
+      "title": "DEV-1062 positional command compatibility needs an explicit integration check",
+      "severity": "normal"
+    },
+    {
+      "title": "Live route verification should consume the generated alias settings",
+      "severity": "normal"
+    },
+    {
+      "title": "Validation and legacy regression coverage should pin the collision boundaries",
+      "severity": "normal"
+    }
+  ]
+}
