@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1066-0c5d98a3-fd67-4465-982f-a0d7299f0ff6",
+  "attempt_id": "0001",
+  "head_sha": "c2d2e11a1f620ab5dcf9c119f1c3386a03e6f7ef",
+  "kind": "review",
+  "scope": "integration",
+  "verdict": "PASS",
+  "cycle": 1,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 0,
+  "critical": 0,
+  "source": "reviews/integration-1.md",
+  "finding_titles": [],
+  "finding_severities": []
+}

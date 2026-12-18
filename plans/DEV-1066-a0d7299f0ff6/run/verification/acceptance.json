@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1066-0c5d98a3-fd67-4465-982f-a0d7299f0ff6",
+  "attempt_id": "0001",
+  "head_sha": "2ae73960c9ba1ea48aee87a5b7c0e998b023357d",
+  "kind": "verification",
+  "cycle": 1,
+  "scope": "acceptance-P1-P3",
+  "verdict": "PASS",
+  "details": "P1: live page captured at 390/1440 and approved design source recorded in plan.md before implementation. P2: five steps cover init, passes, serve, list, status, restart, remove, custom example, JSON+TOML client formats, hosted MCP, macOS login and Linux lingering; advanced options linked to docs. P3: clean clone in scratch HOME ran demo.py (shared PID), init/add/config/list/remove with byte-identical snippets, --help for serve/status/restart/install --env-file; headless browser at 320/390/1440 with no overflow or console errors, keyboard details, reduced motion; anchors exist. Published-page check is post-merge."
+}
