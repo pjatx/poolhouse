@@ -89,7 +89,7 @@ loginctl show-user "$USER" -p Linger
 
 ### Connect and check
 
-`./poolhouse list` prints each saved entry, its allowed clients and its URL. `./poolhouse status` shows live readiness, retries and pending configuration changes. It returns a nonzero exit code if the gateway is unavailable, a server is unhealthy or the saved registry differs from the live version. For a one-off file, use `./poolhouse status path/to/servers.json`.
+`./poolhouse list` prints each saved entry, its allowed clients and its URL. `./poolhouse status` shows live readiness, retries and pending configuration changes. It exits with `0` when every saved server is up and the saved registry matches the live one. It exits with `1` when no Poolhouse gateway answers, another service answers or the response is unrecognized. It exits with `2` when the gateway answers but a server isn't up, the saved and live server names differ, or the saved registry differs from the live version. For a one-off file, use `./poolhouse status path/to/servers.json`.
 
 In each client, use Streamable HTTP at `http://127.0.0.1:18790/servers/custom/mcp` with the matching pass in the Authorization bearer header. Ask both clients to call `check_in` with different guest names. Each reply should have its own name and the same process ID. See [client examples](README.md#connect-a-client).
 
@@ -131,4 +131,33 @@ To add tools to an existing server, change that server's own configuration or im
 | You stop the service | `./poolhouse stop` stops it until you run `./poolhouse start` or the next user manager startup. With Linux lingering, logging out and back in can leave it stopped. |
 | You want to disable automatic startup | `./poolhouse uninstall` removes the user service. The registry, credentials and client settings remain yours. |
 
-The loopback-only `GET /healthz` endpoint reports server names, states, restart counts and a registry fingerprint. Other processes on the same machine can read it. Use this on a computer you trust. Poolhouse forwards tool requests only to a server allowed for the presented pass.
+## Health and readiness
+
+Two loopback-only endpoints report on the gateway. Both report only server names, states, restart counts and a registry fingerprint. Neither includes passes, environment values, commands or tool-call content. Other processes on the same machine can read them. Use this on a computer you trust. Poolhouse forwards tool requests only to a server allowed for the presented pass.
+
+- `GET /healthz` checks that the gateway is alive. It returns 200 whenever the gateway answers, whatever the state of its servers.
+
+  ```json
+  {"service": "poolhouse", "registry": "<sha256>", "servers": {"docs": {"state": "up", "restarts": 0}}}
+  ```
+
+- `GET /readyz` checks that every server is ready. It returns 200 when every configured server is `up` and 503 otherwise. A gateway with no configured servers is ready. `unavailable` lists, in name order, every server whose state isn't `up`.
+
+  ```json
+  {"service": "poolhouse", "registry": "<sha256>", "ready": false, "unavailable": ["docs"], "servers": {"docs": {"state": "retrying", "restarts": 1}}}
+  ```
+
+Both responses use `Cache-Control: no-store`. A request with an `Origin` header or a host other than `127.0.0.1:18790` gets 403, and a query string or a method other than GET gets 404.
+
+| State | Server `state` | `/healthz` | `/readyz` | `status` exit |
+| --- | --- | --- | --- | --- |
+| Startup (child launching) | `starting` | 200 | 503, name in `unavailable` | 2 |
+| All up | `up` | 200 | 200, `ready: true` | 0 |
+| Degraded (one child down, others up) | that child `retrying` or `down`, others `up` | 200 | 503, only that child in `unavailable` | 2 |
+| Missing setting or invalid pass | `check environment` | 200 | 503 | 2 |
+| Retrying after a failure | `retrying` (briefly `down`) | 200 | 503 | 2 |
+| Recovered | `up`, `restarts` above 0 | 200 | 200 | 0 |
+| Pending registry change | live states | 200 | live readiness; `registry` differs from the saved file | 2 |
+| Dead gateway | none | no connection | no connection | 1 |
+
+A server can show `starting` with a restart count above 0 while it relaunches. Any state other than `up` counts as unavailable. The gateway knows only the registry it started with, so only `./poolhouse status` detects a pending registry change. It compares the live fingerprint with the saved file and prints `Live settings differ from this file`.

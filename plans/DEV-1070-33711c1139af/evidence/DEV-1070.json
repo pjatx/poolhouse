@@ -1,0 +1,1 @@
+{"v":1,"ident":"DEV-1070","kind":"other","summary":"Added GET /readyz: 200 only when every server is up, else 503 naming the unavailable ones. /healthz unchanged. poolhouse status now exits 1 for no gateway and 2 for degraded or pending changes. State tests use isolated fixtures; contract documented in OPERATIONS.md.","shots":[],"clip":null}

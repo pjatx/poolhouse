@@ -205,17 +205,22 @@ def make_app(routes, registry_revision):
             status = 403
         elif scope["query_string"]:
             status = 404
-        elif path == "/healthz" and scope["method"] == "GET":
+        elif path in ("/healthz", "/readyz") and scope["method"] == "GET":
             servers = {
-                path.split("/")[2]: {"state": entry.state, "restarts": entry.restarts}
-                for path, entry in routes.items()
+                route.split("/")[2]: {"state": entry.state, "restarts": entry.restarts}
+                for route, entry in routes.items()
             }
+            body = {"service": "poolhouse", "registry": registry_revision}
+            status = 200
+            if path == "/readyz":
+                unavailable = sorted(
+                    name for name, record in servers.items() if record["state"] != "up"
+                )
+                body |= {"ready": not unavailable, "unavailable": unavailable}
+                status = 503 if unavailable else 200
             response = JSONResponse(
-                {
-                    "service": "poolhouse",
-                    "registry": registry_revision,
-                    "servers": servers,
-                },
+                body | {"servers": servers},
+                status_code=status,
                 headers={"Cache-Control": "no-store"},
             )
             return await response(scope, receive, send)
