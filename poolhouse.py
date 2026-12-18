@@ -10,7 +10,7 @@ import re
 import stat
 import sys
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import timedelta
 from itertools import pairwise
@@ -162,33 +162,43 @@ class AuditLog:
     """Append call outcomes as JSON lines to a private, size-bounded file."""
 
     def __init__(self, path, max_bytes=1_048_576, backups=2):
+        if backups < 1:
+            raise ValueError("Keep at least one backup")
         self.path = Path(path)
         self.max_bytes = max_bytes
-        self.backups = backups
+        self.names = [self.path, *(f"{self.path}.{n}" for n in range(1, backups + 1))]
         self.failures = 0
+        self.untidy = True
 
     def open(self):
         flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
         fd = os.open(self.path, flags, 0o600)
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise OSError("Not a regular file")
+            os.fchmod(fd, 0o600)
+        except BaseException:
             os.close(fd)
-            raise OSError("Not a regular file")
-        os.fchmod(fd, 0o600)
+            raise
         return fd, info.st_size
 
     def rotate(self):
-        names = [self.path, *(f"{self.path}.{n}" for n in range(1, self.backups + 1))]
-        for older, newer in reversed(list(pairwise(names))):
+        self.untidy = True
+        for older, newer in reversed(list(pairwise(self.names))):
             if os.path.lexists(older):
                 os.replace(older, newer)
-        for name in names[1:]:
+
+    def tidy(self):
+        """Keep every backup a private regular file within the size limit."""
+        for name in self.names[1:]:
             if os.path.lexists(name):
                 info = os.lstat(name)
                 if not stat.S_ISREG(info.st_mode) or info.st_size > self.max_bytes:
                     os.unlink(name)
                 else:
                     os.chmod(name, 0o600)
+        self.untidy = False
 
     def record(self, **fields):
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -203,18 +213,23 @@ class AuditLog:
                     os.close(fd)
                     fd = None
                     self.rotate()
-                    fd, _ = self.open()
-                os.write(fd, line)
+                    fd, size = self.open()
+                if self.untidy:
+                    self.tidy()
+                if os.write(fd, line) != len(line):
+                    os.ftruncate(fd, size)
+                    raise OSError("Short write")
             finally:
                 if fd is not None:
                     os.close(fd)
         except OSError:
             self.failures += 1
             if self.failures == 1:
-                print(
-                    "Poolhouse: audit log write failed; calls continue unrecorded.",
-                    file=sys.stderr,
-                )
+                with suppress(OSError, ValueError):
+                    print(
+                        "Poolhouse: audit log write failed; calls continue unrecorded.",
+                        file=sys.stderr,
+                    )
 
 
 @dataclass

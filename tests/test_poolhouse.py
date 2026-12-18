@@ -1,4 +1,5 @@
 import asyncio
+import errno
 import io
 import json
 import os
@@ -194,7 +195,7 @@ class TestAudit(unittest.IsolatedAsyncioTestCase):
         self.servers["tools"]["args"].append(reviewer)
         self.servers["shared"] = dict(self.servers["tools"], clients=["reviewer"])
         self.servers["blocked"] = dict(self.servers["tools"], env=["ABSENT_SETTING"])
-        audit = poolhouse.AuditLog(self.log)
+        audit = poolhouse.AuditLog(self.log, max_bytes=600)
         with patch.object(poolhouse, "CALL_TIMEOUT", 2):
             async with (
                 asyncio.timeout(30),
@@ -232,6 +233,7 @@ class TestAudit(unittest.IsolatedAsyncioTestCase):
                             f"/servers/{route}/mcp", headers=headers
                         )
                         self.assertEqual(reply.status_code, expected)
+        self.assertGreater(Path(f"{self.log}.1").stat().st_size, 0)
         records = read_records(self.log)
         for record in records:
             self.assertEqual(list(record), FIELDS)
@@ -335,6 +337,27 @@ class TestAudit(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(target.read_text(), "kept\n")
         self.assertEqual(os.listdir(locked), [])
 
+    async def test_failed_warning_keeps_status(self):
+        class Full(io.StringIO):
+            def write(self, _):
+                raise OSError(errno.ENOSPC, "stderr")
+
+        routes = {"/servers/tools/mcp": poolhouse.Route({"builder": b"Bearer x"})}
+        audit = poolhouse.AuditLog(self.log)
+        app = poolhouse.make_app(routes, "rev", audit)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://" + poolhouse.AUTHORITY,
+        ) as http:
+            with (
+                patch.object(audit, "open", side_effect=OSError(errno.ENOSPC, "x")),
+                redirect_stderr(Full()),
+            ):
+                for _ in range(2):
+                    reply = await http.post("/servers/tools/mcp")
+                    self.assertEqual(reply.status_code, 401)
+        self.assertEqual(audit.failures, 2)
+
     async def test_disabled_by_default(self):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.root)
@@ -408,6 +431,66 @@ class TestAuditFile(unittest.TestCase):
         for suffix in ("", ".1", ".2"):
             mode = Path(f"{self.log}{suffix}").stat().st_mode & 0o777
             self.assertEqual(mode, 0o600, suffix)
+
+    def test_backups_tidied_without_rotation(self):
+        self.log.parent.mkdir()
+        wide, large = Path(f"{self.log}.1"), Path(f"{self.log}.2")
+        wide.write_text("{}\n")
+        wide.chmod(0o644)
+        large.write_bytes(b"x" * 1000)
+        audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
+        self.write(audit, 0, 1)
+        self.assertEqual(wide.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(large.exists())
+        self.write(audit, 1, 3)
+        wide.chmod(0o644)
+        with (
+            patch.object(poolhouse.os, "chmod", side_effect=PermissionError),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.write(audit, 3, 4)
+        self.assertEqual(audit.failures, 1)
+        self.assertEqual(large.read_text(), "{}\n")
+        self.assertEqual(large.stat().st_mode & 0o777, 0o644)
+        self.write(audit, 4, 5)
+        self.assertEqual(large.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(audit.failures, 1)
+
+    def test_rejects_zero_backups(self):
+        with self.assertRaises(ValueError):
+            poolhouse.AuditLog(self.log, backups=0)
+
+    def test_short_write_leaves_no_fragment(self):
+        audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
+        self.write(audit, 0, 1)
+        real = os.write
+        with (
+            patch.object(poolhouse.os, "write", lambda fd, b: real(fd, b[:10])),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.write(audit, 1, 2)
+        self.write(audit, 2, 3)
+        self.assertEqual(audit.failures, 1)
+        self.assertEqual([r["tool"] for r in read_records(self.log)], ["0", "2"])
+
+    def test_setup_failure_closes_descriptor(self):
+        audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
+        real, opened = os.open, []
+
+        def capture(*args, **kwargs):
+            opened.append(real(*args, **kwargs))
+            return opened[-1]
+
+        with (
+            patch.object(poolhouse.os, "open", capture),
+            patch.object(poolhouse.os, "fchmod", side_effect=PermissionError),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.write(audit, 0, 2)
+        self.assertEqual(audit.failures, len(opened), 2)
+        for fd in opened:
+            with self.assertRaises(OSError):
+                os.fstat(fd)
 
     def test_rotation_drops_unsafe_backups(self):
         audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
