@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1070-692d0075-fe74-429d-850a-33711c1139af",
+  "attempt_id": "0001",
+  "head_sha": "cb1901032e463948819500105dc5be2652a8a104",
+  "kind": "verification",
+  "scope": "acceptance-P1-P2",
+  "verdict": "PASS",
+  "cycle": 1,
+  "details": "At cb19010: uv run --python 3.13 --locked python -m unittest discover -s tests -v exited 0 with 28 tests OK; demo.py exited 0 with both clients on one MCP server PID. P1: TestReadiness asserts /readyz status and JSON for startup (restarts 0 and 2), down, retrying, missing setting, recovered and pending registry change, and that /healthz keeps its 200 body and keys; OPERATIONS.md documents the per-state HTTP/JSON contract and status exit codes 0/1/2. P2: test_one_failing_child_degrades_only_itself shows /readyz 503 naming only the failing child while status prints healthy siblings up with restart counts and exits 2, then 200/exit 0 with restarts=1; pass, env value and guest name absent from all output. Isolated fixtures only; live gateway untouched. Cross-family task and integration reviews PASS."
+}

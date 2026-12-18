@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1070-692d0075-fe74-429d-850a-33711c1139af",
+  "attempt_id": "0001",
+  "head_sha": "5fe600f65cc462940e7e4c6c0c4253db62431a98",
+  "kind": "review",
+  "scope": "plan",
+  "verdict": "FAIL",
+  "cycle": 1,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 3,
+  "critical": 0,
+  "source": "reviews/plan-review-1.md",
+  "finding_titles": ["The retry lifecycle includes starting after the first failure", "Recovery success depends on all routes and the saved registry", "Missing or malformed registry fingerprints have an ambiguous CLI exit classification"],
+  "finding_severities": [{"title":"The retry lifecycle includes starting after the first failure","severity":"normal"},{"title":"Recovery success depends on all routes and the saved registry","severity":"normal"},{"title":"Missing or malformed registry fingerprints have an ambiguous CLI exit classification","severity":"normal"}]
+}

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1070-692d0075-fe74-429d-850a-33711c1139af",
+  "attempt_id": "0001",
+  "head_sha": "8ece9718fd745364a0422c1be387e02b2ddf555c",
+  "kind": "review",
+  "scope": "poolhouse-4e8",
+  "verdict": "PASS",
+  "cycle": 1,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 0,
+  "critical": 0,
+  "source": "reviews/review-1.md",
+  "finding_titles": [],
+  "finding_severities": []
+}

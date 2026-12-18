@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1070-692d0075-fe74-429d-850a-33711c1139af",
+  "attempt_id": "0001",
+  "head_sha": "cb1901032e463948819500105dc5be2652a8a104",
+  "kind": "verification",
+  "scope": "ci",
+  "verdict": "PASS",
+  "cycle": 1,
+  "details": "PR #7 marked ready after pr-wait-draft ok; ci-wait reported passed for cb1901032e463948819500105dc5be2652a8a104 (CI workflow job ci: locked suite and demo)."
+}
