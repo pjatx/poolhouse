@@ -9,8 +9,13 @@ from unittest.mock import patch
 
 import httpx
 import uvicorn
+import yaml
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
 
 import demo
+import management
+import onboarding
 import poolhouse
 
 
@@ -128,3 +133,202 @@ class TestSharing(unittest.IsolatedAsyncioTestCase):
                         headers={"Authorization": f"Bearer {value}"},
                     )
                     self.assertEqual(reply.status_code, expected)
+
+
+def route(clients):
+    return {"command": "run", "clients": clients}
+
+
+class TestProfiles(unittest.TestCase):
+    def rejects(self, servers, *names):
+        with self.assertRaises(ValueError) as caught:
+            poolhouse.validate(servers)
+        for name in names:
+            self.assertIn(name, str(caught.exception))
+        return str(caught.exception)
+
+    def test_rejects_ambiguous_aliases(self):
+        self.rejects(
+            {
+                "docs": route({"hermes-work": "reference"}),
+                "wiki": route({"hermes-work": "reference"}),
+            },
+            "hermes-work",
+            "reference",
+        )
+        self.rejects(
+            {"docs": route(["editor"]), "wiki": route({"editor": "docs"})},
+            "editor",
+            "docs",
+        )
+
+    def test_rejects_malformed_maps(self):
+        for clients in (
+            {"editor": "Docs"},
+            {"editor": "-docs"},
+            {"editor": ""},
+            {"editor": 1},
+            {"editor": None},
+            {"Editor": "docs"},
+            {},
+            "editor",
+        ):
+            with self.subTest(clients=clients), self.assertRaises(ValueError):
+                poolhouse.validate({"docs": route(clients)})
+
+    def test_rejects_colliding_pass_names(self):
+        message = self.rejects(
+            {"docs": route(["hermes-work"]), "wiki": route({"hermes_work": "wiki"})},
+            "POOLHOUSE_HERMES_WORK",
+        )
+        self.assertEqual(message.count("hermes"), 0)
+        self.rejects({"docs": route(["a-b", "a_b"])}, "POOLHOUSE_A_B")
+
+    def test_accepts_valid_boundaries(self):
+        for servers in (
+            {"docs": route(["editor", "editor"])},
+            {"docs": route({"editor": "reference", "hermes-work": "reference"})},
+            {
+                "docs": route({"hermes-work": "reference"}),
+                "wiki": route({"hermes-work": "notes"}),
+                "pages": route(["hermes-work", "editor"]),
+            },
+            {"docs": route({"hermes-work": "docs", "codex-ci": "docs-ci"})},
+        ):
+            with self.subTest(servers=servers):
+                poolhouse.validate(servers)
+
+    def test_pass_names(self):
+        self.assertEqual(management.pass_name("editor"), "POOLHOUSE_EDITOR")
+        self.assertEqual(management.pass_name("hermes-work"), "POOLHOUSE_HERMES_WORK")
+        self.assertEqual(management.pass_name("a_b-c"), "POOLHOUSE_A_B_C")
+
+    def test_map_grants_and_errors(self):
+        servers = {
+            "docs": route({"editor": "docs", "hermes-work": "reference"}),
+            "wiki": route(["hermes-work"]),
+        }
+        env = {
+            "POOLHOUSE_EDITOR": secrets.token_hex(32),
+            "POOLHOUSE_HERMES_WORK": secrets.token_hex(32),
+        }
+        plans = poolhouse.prepare(servers, env)
+        grants = {path: set(grants) for path, (_, grants) in plans.items()}
+        bearer = {k: f"Bearer {v}".encode() for k, v in env.items()}
+        self.assertEqual(
+            grants,
+            {
+                "/servers/docs/mcp": set(bearer.values()),
+                "/servers/wiki/mcp": {bearer["POOLHOUSE_HERMES_WORK"]},
+            },
+        )
+        for environ in (
+            {"POOLHOUSE_EDITOR": env["POOLHOUSE_EDITOR"]},
+            dict(env, POOLHOUSE_HERMES_WORK=env["POOLHOUSE_EDITOR"]),
+            dict(env, POOLHOUSE_HERMES_WORK="not-hex"),
+        ):
+            with self.subTest(environ=environ):
+                with self.assertRaises(ValueError) as caught:
+                    poolhouse.prepare(servers, environ)
+                message = str(caught.exception)
+                self.assertTrue(
+                    "POOLHOUSE_EDITOR" in message or "POOLHOUSE_HERMES_WORK" in message
+                )
+                for value in environ.values():
+                    self.assertNotIn(value, message)
+        blocked = {}
+        environ = {"POOLHOUSE_EDITOR": env["POOLHOUSE_EDITOR"]}
+        plans = poolhouse.prepare(servers, environ, blocked=blocked)
+        self.assertEqual(set(blocked), {"/servers/docs/mcp", "/servers/wiki/mcp"})
+        self.assertEqual(
+            blocked["/servers/docs/mcp"].grants, [bearer["POOLHOUSE_EDITOR"]]
+        )
+        self.assertEqual(blocked["/servers/wiki/mcp"].grants, [])
+        self.assertEqual(plans, {})
+
+
+async def call(url, token, guest):
+    async with httpx.AsyncClient(
+        trust_env=False, headers={"Authorization": f"Bearer {token}"}
+    ) as http:
+        async with (
+            streamable_http_client(url, http_client=http, terminate_on_close=False) as (
+                rx,
+                tx,
+                _,
+            ),
+            ClientSession(rx, tx) as client,
+        ):
+            await client.initialize()
+            result = await client.call_tool("check_in", {"guest": guest})
+            label, pid = result.content[0].text.split()
+            assert label == guest
+            return int(pid)
+
+
+class TestSharedAliases(unittest.IsolatedAsyncioTestCase):
+    async def test_two_aliases_one_child(self):
+        child = registry()["poolside"]
+        servers = {
+            "poolside": dict(child, clients={"builder": "pool", "hermes-work": "deck"}),
+            "private": dict(child, clients=["builder"]),
+        }
+        env = {
+            "POOLHOUSE_BUILDER": secrets.token_hex(32),
+            "POOLHOUSE_HERMES_WORK": secrets.token_hex(32),
+        }
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            addr = "127.0.0.1:" + str(sock.getsockname()[1])
+            builder = json.loads(onboarding.render(servers, "builder", addr))
+            builder = builder["mcpServers"]
+            hermes = yaml.safe_load(onboarding.render(servers, "hermes-work", addr))
+            hermes = hermes["mcp_servers"]
+            self.assertEqual(set(builder), {"pool", "private"})
+            self.assertEqual(set(hermes), {"deck"})
+            self.assertEqual(builder["pool"]["url"], hermes["deck"]["url"])
+
+            def credentials(entry):
+                header = entry["headers"]["Authorization"]
+                self.assertTrue(header.startswith("Bearer ${"))
+                return entry["url"], env[header.removeprefix("Bearer ${")[:-1]]
+
+            with (
+                patch.object(poolhouse, "AUTHORITY", addr),
+                patch.object(demo, "AUTHORITY", addr),
+            ):
+                async with poolhouse.gateway(servers, env) as app:
+                    config = uvicorn.Config(
+                        app,
+                        lifespan="off",
+                        ws="none",
+                        log_level="error",
+                        access_log=False,
+                    )
+                    server = uvicorn.Server(config)
+                    task = asyncio.create_task(server.serve(sockets=[sock]))
+                    try:
+                        async with asyncio.timeout(20):
+                            while not server.started:
+                                if task.done():
+                                    await task
+                                    self.fail("Server did not start")
+                                await asyncio.sleep(0.01)
+                            a, b = await asyncio.gather(
+                                call(*credentials(builder["pool"]), "builder"),
+                                call(*credentials(hermes["deck"]), "hermes-work"),
+                            )
+                            self.assertEqual(a, b)
+                            self.assertNotEqual(a, os.getpid())
+                            own = await call(*credentials(builder["private"]), "own")
+                            self.assertNotEqual(own, a)
+                            url = builder["private"]["url"]
+                            _, token = credentials(hermes["deck"])
+                            async with httpx.AsyncClient(trust_env=False) as http:
+                                reply = await http.post(
+                                    url, headers={"Authorization": f"Bearer {token}"}
+                                )
+                                self.assertEqual(reply.status_code, 401)
+                    finally:
+                        server.should_exit = True
+                        await task

@@ -120,6 +120,32 @@ To remove a server, disconnect its URL in the clients. Then remove its registry 
 
 To add tools to an existing server, change that server's own configuration or implementation. Restart the gateway and refresh the tool list in your clients. A pass covers the whole server. Use separate entries for different access levels.
 
+## Profiles and aliases
+
+A profile is a client with its own pass, such as `editor` or `hermes-work`. Profile names use lowercase letters, digits, `_` and `-`. A list of clients gives each profile the server under its registry name. To keep the name a profile already uses for a server, map the profile to that alias instead.
+
+```json
+{
+  "docs": {
+    "command": "npx",
+    "args": ["-y", "@example/docs"],
+    "clients": {"editor": "docs", "hermes-work": "reference", "hermes-home": "docs"}
+  }
+}
+```
+
+All three profiles reach the same server process at `/servers/docs/mcp`, each with its own pass. The pass name is `POOLHOUSE_` and the profile name in upper case, with `-` changed to `_`. This example needs `POOLHOUSE_EDITOR`, `POOLHOUSE_HERMES_WORK` and `POOLHOUSE_HERMES_HOME`. Print each profile's settings separately.
+
+```sh
+./poolhouse config editor
+./poolhouse config hermes-work
+./poolhouse config hermes-home
+```
+
+The `hermes-work` settings name the server `reference`. A hyphenated profile takes the default format of the name before the hyphen, so `hermes-work` gets YAML and `codex-ci` gets TOML. `./poolhouse list` shows `hermes-work as reference`. The `--client` option of `add` replaces a map with a plain list.
+
+Poolhouse rejects a registry in which one profile uses the same alias for two servers, or two profile names share a pass name, such as `hermes-work` and `hermes_work`.
+
 ## What happens on failure?
 
 | Event | What happens |

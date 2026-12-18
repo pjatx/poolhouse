@@ -32,6 +32,18 @@ COMMANDS = (
     "restart",
     "uninstall",
 )
+# Server names, profile names and client aliases share one safe key format.
+NAME = r"[a-z][a-z0-9_-]{0,62}"
+
+
+def pass_name(profile):
+    return "POOLHOUSE_" + profile.upper().replace("-", "_")
+
+
+def aliases(name, entry):
+    """Map each profile on a route to the server name its client config uses."""
+    clients = entry["clients"]
+    return dict(clients) if isinstance(clients, dict) else dict.fromkeys(clients, name)
 
 
 def load(path):
@@ -454,8 +466,13 @@ def main(validate, serve, authority):
         elif args.action == "list":
             print(path)
             for name, entry in entries.items():
+                shown = entry["clients"]
+                if isinstance(shown, dict):
+                    shown = [
+                        p if a == name else f"{p} as {a}" for p, a in shown.items()
+                    ]
                 print(
-                    f"{name}  {', '.join(entry['clients'])}  http://{authority}/servers/{name}/mcp"
+                    f"{name}  {', '.join(shown)}  http://{authority}/servers/{name}/mcp"
                 )
         elif args.action == "status":
             sys.exit(status(authority, entries))

@@ -12,6 +12,7 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
+from management import pass_name
 from poolhouse import AUTHORITY, gateway
 
 ROOT = Path(__file__).resolve().parent
@@ -48,11 +49,11 @@ async def main():
         command=sys.executable, args=[str(ROOT / "examples/float.py")]
     )
     guests = servers["poolside"]["clients"]
-    env = {f"POOLHOUSE_{g.upper()}": secrets.token_hex(32) for g in guests}
+    env = {pass_name(g): secrets.token_hex(32) for g in guests}
     async with gateway(servers, env) as app:
         transport = httpx.ASGITransport(app=app)
         results = await asyncio.gather(
-            *(visit(g, env[f"POOLHOUSE_{g.upper()}"], transport) for g in guests)
+            *(visit(g, env[pass_name(g)], transport) for g in guests)
         )
         for guest, pid in zip(guests, results):
             print(f"{guest}  →  MCP server PID {pid}")
