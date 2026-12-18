@@ -223,6 +223,32 @@ class TestRecovery(unittest.IsolatedAsyncioTestCase):
             await task
         self.assertEqual((old.active, route.child.active), (0, 0))
 
+    async def test_shutdown_during_a_failing_teardown_still_stops(self):
+        started = asyncio.Event()
+
+        @asynccontextmanager
+        async def transport(process, errlog):
+            # Cancelling a task group's host while one of its tasks fails gives a
+            # plain ExceptionGroup, as the SDK's stdio reader can on teardown.
+            writer, sink = anyio.create_memory_object_stream(10)
+            source, reader = anyio.create_memory_object_stream(10)
+            started.set()
+            try:
+                yield reader, writer
+            except asyncio.CancelledError:
+                raise ExceptionGroup("teardown", [anyio.BrokenResourceError()])
+            finally:
+                sink.close()
+                source.close()
+
+        with patch.object(poolhouse, "stdio_client", transport):
+            route = poolhouse.Route([b"test"])
+            task = asyncio.create_task(poolhouse.supervise(None, route, None))
+            await asyncio.wait_for(started.wait(), 2)
+            task.cancel()
+            await asyncio.wait({task}, timeout=2)
+            self.assertTrue(task.cancelled())
+
     async def test_one_child_restarts_without_disturbing_others(self):
         entry = {
             "command": sys.executable,

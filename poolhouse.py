@@ -262,6 +262,9 @@ async def supervise(
         ):
             # SDK exception details can contain child output. Report state only.
             route.state = "down"
+        if asyncio.current_task().cancelling():
+            # A shutdown that met a failing child can surface as that failure.
+            raise asyncio.CancelledError
         route.ready.set()
         uptime = None if started is None else time.monotonic() - started
         if uptime is not None and uptime >= retry_limit * TIME_SCALE:
