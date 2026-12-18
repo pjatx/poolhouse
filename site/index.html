@@ -789,9 +789,37 @@ bearer_token_env_var = "POOLHOUSE_TERMINAL"</pre>
                 <summary>04 &nbsp; Let it run in the background.</summary>
                 <p>
                   Optional. Stop the foreground gateway with Ctrl-C. Keep the
-                  checkout in place. Use your secret manager to put both passes
-                  in <code>~/.config/poolhouse/service.env</code>, one
-                  <code>NAME=value</code> per line.
+                  checkout in place. Prepare a private file before adding passes.
+                  Existing entries stay intact. Stop if this step fails.
+                </p>
+                <div class="codebox">
+                  <div class="codehead">
+                    <span>Prepare the private file</span
+                    ><button
+                      class="copytext"
+                      type="button"
+                      aria-label="Copy file preparation commands"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <pre tabindex="0">
+(
+  set -e
+  umask 077
+  mkdir -p "$HOME/.config/poolhouse"
+  file="$HOME/.config/poolhouse/service.env"
+  test ! -L "$file"
+  test ! -e "$file" || test -f "$file"
+  touch "$file"
+  chmod 600 "$file"
+)</pre>
+                </div>
+                <p>
+                  Use your secret manager to add both passes to
+                  <code>~/.config/poolhouse/service.env</code>, one
+                  <code>NAME=value</code> per line. Keep the file at mode
+                  <code>600</code>. Then install the service.
                 </p>
                 <div class="codebox">
                   <div class="codehead">
@@ -805,7 +833,6 @@ bearer_token_env_var = "POOLHOUSE_TERMINAL"</pre>
                     </button>
                   </div>
                   <pre tabindex="0">
-chmod 600 ~/.config/poolhouse/service.env
 ./poolhouse install --env-file ~/.config/poolhouse/service.env
 ./poolhouse status</pre>
                 </div>
