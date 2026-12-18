@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1062-6e188f56-e2ec-4de8-a9a1-e06108ca91ef",
+  "attempt_id": "0001",
+  "head_sha": "7b9503982e04007f278dda1af1e7547ad8e4d23e",
+  "kind": "review",
+  "scope": "plan",
+  "verdict": "FAIL",
+  "cycle": 1,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 4,
+  "critical": 4,
+  "source": "reviews/plan-review-1.md",
+  "finding_titles": [
+    "Service startup checks the CLI port instead of the installed port",
+    "Status can accept a different instance as healthy",
+    "Global options bypass the implicit serve rewrite",
+    "Authority defaults break the existing locked loopback test"
+  ],
+  "finding_severities": [
+    {
+      "title": "Service startup checks the CLI port instead of the installed port",
+      "severity": "critical"
+    },
+    {
+      "title": "Status can accept a different instance as healthy",
+      "severity": "critical"
+    },
+    {
+      "title": "Global options bypass the implicit serve rewrite",
+      "severity": "critical"
+    },
+    {
+      "title": "Authority defaults break the existing locked loopback test",
+      "severity": "critical"
+    }
+  ],
+  "approach": "retained",
+  "plan_path": "plans/DEV-1062-e06108ca91ef/plan.md",
+  "plan_sha256": "9c5ef3f6681f3c6a82d67cc980ba9b6a97bd1f3fba90a1e5c0b5a74f9f9c5510",
+  "critical_corrections": [
+    {
+      "id": "PL-1",
+      "correction": "Preflight the installed service port and prove refusal while the service is stopped."
+    },
+    {
+      "id": "PL-2",
+      "correction": "Verify named instance identity in health and status."
+    },
+    {
+      "id": "PL-3",
+      "correction": "Parse leading global options before dispatching the legacy registry path."
+    },
+    {
+      "id": "PL-4",
+      "correction": "Resolve omitted authorities at call time to preserve the locked loopback test."
+    }
+  ]
+}

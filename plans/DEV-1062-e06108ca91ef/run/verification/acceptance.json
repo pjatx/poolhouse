@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1062-6e188f56-e2ec-4de8-a9a1-e06108ca91ef",
+  "attempt_id": "0001",
+  "head_sha": "895cfdb4bb96c016815759327499426655b30dce",
+  "kind": "verification",
+  "cycle": 1,
+  "scope": "acceptance-P1-P3",
+  "verdict": "PASS",
+  "details": "P1/P2 driver at final head 895cfdb on the macOS host: two named foreground instances side by side (status, config/list URLs, Host 200/403, MCP tool calls per instance, cross-instance status refused, stopping one leaves the other) and real launchd lifecycle of disposable agents A/B under a temp home (stop, refused starts on 127.0.0.1 and 0.0.0.0 holders, conflicting and invalid ports, occupied-port install with a fresh identity, start, restart, uninstall of A with B's PID, plist, registry and route unchanged): 45/45 PASS; live 18790 listener PID unchanged. Linux systemd container run (46/46 PASS, sentinel unit untouched) and the committed record at 4b21152 are in plans/DEV-1062-e06108ca91ef/verification.md. P3: locked unittest discovery OK in a fresh clone (37 tests at 4b21152, 38 at 3645a13/895cfdb) and demo OK."
+}

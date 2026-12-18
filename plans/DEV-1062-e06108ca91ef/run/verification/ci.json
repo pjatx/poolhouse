@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1062-6e188f56-e2ec-4de8-a9a1-e06108ca91ef",
+  "attempt_id": "0001",
+  "head_sha": "895cfdb4bb96c016815759327499426655b30dce",
+  "kind": "verification",
+  "cycle": 1,
+  "scope": "ci",
+  "verdict": "PASS",
+  "details": "PR #5 marked ready after pr-wait-draft ok; ci-wait reported passed for 895cfdb4bb96c016815759327499426655b30dce (CI workflow job ci: locked suite and demo). No CodeRabbit review within the bot budget (bot-wait absent)."
+}
