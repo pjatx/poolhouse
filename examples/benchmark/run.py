@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import logging
+import math
 import os
 import platform
 import runpy
@@ -79,7 +80,9 @@ METHODOLOGY = {
     "Shared pages are counted once per process. Each ps call takes time, so the "
     "achieved cadence per trial is sampled_s / snapshots.",
     "comparison": "Per metric, pooled minus direct on per-trial values; latency "
-    "uses per-trial medians. Lower is better. Neutral when the absolute "
+    "uses per-trial medians. Process count and peak RSS use only trials whose "
+    "barrier snapshot saw the expected process count; the raw peaks of other "
+    "trials stay in trials and summary. Lower is better. Neutral when the absolute "
     "difference of means is at most twice the larger per-trial stdev, at most 5% "
     "of the direct mean, or either mode has fewer than 2 valid trials.",
     "trial_order": "Each trial runs both modes back to back. The first mode "
@@ -713,6 +716,14 @@ def summarize(trials):
 
 
 def metric(trial, name):
+    if name in ("peak_rss_mib", "processes"):
+        # A trial whose cohort never reached the snapshot with the expected
+        # process count did not run the workload; its raw peaks stay on the
+        # trial for diagnosis but give no resource comparison sample.
+        seen = (trial.get("barrier") or {}).get("processes")
+        if seen is None or seen != trial["barrier"]["expected"]:
+            return None
+        return trial[name]
     if name == "cold_median_s":
         return median(trial["cold_s"])
     if name == "warm_median_s":
@@ -805,6 +816,8 @@ def counts(text):
 def positive(kind):
     def check(text):
         value = kind(text)
+        if not math.isfinite(value):
+            raise argparse.ArgumentTypeError("must be a finite number")
         if value < 1:
             raise argparse.ArgumentTypeError("must be at least 1")
         return value

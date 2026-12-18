@@ -330,24 +330,26 @@ class TestTrialCleanup(unittest.TestCase):
         self.assertIsNotNone(status)
 
     def test_gateway_start_excludes_port_probe(self):
-        calls = []
+        now = [1000.0]
+        clock = SimpleNamespace(
+            perf_counter=lambda: now[0], monotonic=time.monotonic, sleep=time.sleep
+        )
 
         def slow_port_open():
-            calls.append(None)
-            if len(calls) == 1:
-                time.sleep(0.5)
+            now[0] += 5.0
             return False
 
         async def wait_ready(*args):
-            pass
+            now[0] += 0.25
 
         @contextlib.asynccontextmanager
         async def session_for(name):
             raise OSError("no session")
             yield
 
-        result, _ = self.run_pooled(wait_ready, session_for, slow_port_open, None)
-        self.assertLess(result["gateway_start_s"], 0.25)
+        with patch.object(bench, "time", clock):
+            result, _ = self.run_pooled(wait_ready, session_for, slow_port_open, None)
+        self.assertEqual(result["gateway_start_s"], 0.25)
         self.assertEqual(result["barrier"]["unavailable"].split()[0], "1")
 
 
@@ -360,6 +362,7 @@ def trial(mode, rss, processes, cold, warm, clients=2):
         "cold_s": cold,
         "warm_s": warm,
         "gateway_start_s": 0.5 if mode == "pooled" else None,
+        "barrier": {"processes": processes, "expected": processes},
         "attempts": clients,
         "failures": [],
     }
@@ -419,6 +422,24 @@ class TestStatistics(unittest.TestCase):
         self.assertIsNone(result["relative_change"])
         self.assertEqual(result["verdict"], "regression")
 
+    def test_resource_verdicts_skip_trials_without_workload(self):
+        direct = [trial("direct", 100.0, 2, [1.0], [0.1]) for _ in range(2)]
+        failed = [trial("pooled", 5.0, 1, [], []) for _ in range(2)]
+        for t in failed:
+            t["barrier"] = {"processes": None, "expected": 2}
+        comparison = bench.compare(direct + failed)["2"]
+        for name in ("peak_rss_mib", "processes"):
+            self.assertEqual(comparison[name]["verdict"], "neutral")
+            self.assertEqual(comparison[name]["reason"], "insufficient trials")
+            self.assertIsNone(comparison[name]["pooled_mean"])
+        self.assertEqual(
+            bench.summarize(failed)["2"]["pooled"]["peak_rss_mib"]["mean"], 5.0
+        )
+        ran = [trial("pooled", 50.0, 2, [1.0], [0.1]) for _ in range(2)]
+        comparison = bench.compare(direct + ran)["2"]
+        self.assertEqual(comparison["peak_rss_mib"]["verdict"], "improvement")
+        self.assertEqual(comparison["peak_rss_mib"]["pooled_mean"], 50.0)
+
 
 class TestReplies(unittest.TestCase):
     def test_reports_missing_duplicate_and_mismatched(self):
@@ -449,6 +470,9 @@ class TestArguments(unittest.TestCase):
             ["--clients", "1,x"],
             ["--trials", "0"],
             ["--warm-calls", "0"],
+            ["--timeout", "0"],
+            ["--timeout", "inf"],
+            ["--timeout", "nan"],
         ):
             with (
                 self.assertRaises(SystemExit),
@@ -456,6 +480,7 @@ class TestArguments(unittest.TestCase):
             ):
                 bench.arguments(argv)
         self.assertEqual(bench.arguments([]).clients, [1, 5, 10])
+        self.assertEqual(bench.arguments(["--timeout", "20"]).timeout, 20.0)
 
 
 class TestGatewayShim(unittest.TestCase):
@@ -495,7 +520,7 @@ class TestEndToEnd(unittest.TestCase):
             self.skipTest(f"{bench.AUTHORITY} is in use")
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "result.json"
-            done = subprocess.run(
+            proc = subprocess.Popen(
                 [
                     sys.executable,
                     str(BENCH / "run.py"),
@@ -510,10 +535,19 @@ class TestEndToEnd(unittest.TestCase):
                     "--output",
                     str(output),
                 ],
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
-                timeout=90,
+                start_new_session=True,
             )
+            try:
+                out, err = proc.communicate(timeout=90)
+            except subprocess.TimeoutExpired:
+                # The gateway inherits the runner's process group.
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.communicate()
+                raise
+            done = subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             result = json.loads(output.read_text())
         for key in (

@@ -44,7 +44,7 @@ Each trial runs both modes back to back. The first mode alternates between trial
 
 ## Verdicts
 
-Lower is better for `peak_rss_mib`, `processes`, `cold_median_s` and `warm_median_s`. Each metric compares the mean of per-trial values, pooled minus direct. Latency uses each trial's median.
+Lower is better for `peak_rss_mib`, `processes`, `cold_median_s` and `warm_median_s`. Each metric compares the mean of per-trial values, pooled minus direct. Latency uses each trial's median. `peak_rss_mib` and `processes` count only trials whose barrier snapshot saw the expected process count, so a trial that never ran its clients (for example, a gateway that was not ready) adds no resource sample; its raw peaks stay in the trial and summary.
 
 - **neutral (insufficient trials)**: either mode has fewer than 2 valid trials.
 - **neutral (within variance)**: the difference is at most twice the larger per-trial standard deviation.
