@@ -103,11 +103,11 @@ poolhouse-b add examples/custom.json --client editor
 poolhouse-b serve
 ```
 
-A name uses lowercase letters, digits and hyphens, up to 32 characters. The port must be from 1024 to 65535 and free. Poolhouse always listens on `127.0.0.1`. Instance `b` has its own registry at `~/.config/poolhouse/instances/b/servers.json`, its own login service `wtf.poolhouse.gateway.b` on macOS or `poolhouse-b.service` on Linux, and its own URLs such as `http://127.0.0.1:18791/servers/custom/mcp`. Give it its own client passes too.
+A name starts with a lowercase letter and has up to 32 characters in total, all lowercase letters, digits or hyphens, so `b2` works and `2nd` does not. The port must be from 1024 to 65535 and free. Poolhouse always listens on `127.0.0.1`. Instance `b` has its own registry at `~/.config/poolhouse/instances/b/servers.json`, its own login service `wtf.poolhouse.gateway.b` on macOS or `poolhouse-b.service` on Linux, and its own URLs such as `http://127.0.0.1:18791/servers/custom/mcp`. Give it its own client passes too.
 
-Every command for that instance needs the same two options, so use an alias. Without `--port`, a command addresses port 18790, and `status` reports a different Poolhouse instance there. An installed service keeps the port it was installed with: `start` and `restart` refuse a different `--port`, and refuse to start while another program holds that port. The default instance, its registry, service and port stay as they are.
+Every command for that instance needs the same two options, so use an alias. `serve`, `status`, `config` and `list` use the port you give, or 18790 without `--port`: `status` then probes 18790 and reports a different Poolhouse instance only if one answers there. An installed service keeps the port it was installed with: `start`, `restart`, `stop` and `uninstall` read that port from the installed service, so they reach it even without `--port` and refuse a different one. `start` and `restart` also refuse to start while another program holds that port. The default instance, its registry, service and port stay as they are.
 
-To remove a second instance, run `poolhouse-b uninstall`, then delete `~/.config/poolhouse/instances/b/`.
+To remove a second instance, first stop its gateway. If you ran `poolhouse-b serve` in the foreground, press Ctrl-C in that terminal. If you installed it as a service with `poolhouse-b install`, run `poolhouse-b uninstall`. Then delete `~/.config/poolhouse/instances/b/`. Deleting the registry alone does not stop a running gateway.
 
 ## Add or remove a server
 

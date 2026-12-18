@@ -47,7 +47,7 @@ def report(body, entries, instance=None):
         200,
         request=httpx.Request("GET", "http://localhost"),
         headers={"Content-Type": "application/json"},
-        content=body,
+        stream=httpx.ByteStream(body),
     )
     with (
         patch.object(httpx, "stream", return_value=nullcontext(response)),
@@ -516,6 +516,12 @@ def full_wildcard_holder(port=0):
         yield port
 
 
+def systemd_quoted(value):
+    """Quote one unit-file value the way systemd reads it back."""
+    escaped = value.replace("%", "%%").replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
 def write_registry(path):
     servers = {
         "poolside": {
@@ -604,12 +610,18 @@ class TestInstances(unittest.TestCase):
             self.assertEqual(
                 unit,
                 "[Unit]\nDescription=Poolhouse local MCP gateway\n\n[Service]\n"
-                f"Type=exec\nWorkingDirectory={management.ROOT}\n"
-                f"Environment=\"PATH={os.environ['PATH']}\"\n"
-                "ExecStart=:" + " ".join(f'"{a}"' for a in self.program()) + "\n"
+                f"Type=exec\nWorkingDirectory={str(management.ROOT).replace('%', '%%')}\n"
+                f"Environment={systemd_quoted('PATH=' + os.environ['PATH'])}\n"
+                "ExecStart=:" + " ".join(map(systemd_quoted, self.program())) + "\n"
                 "SuccessExitStatus=143\nRestart=always\nRestartSec=30s\n\n"
                 "[Install]\nWantedBy=default.target\n",
             )
+
+    def test_unit_escapes_percent_in_path(self):
+        with patch.dict(os.environ, {"PATH": "/opt/tools%dev/bin:/usr/bin"}):
+            unit = management.make_unit(self.registry, None, self.wrapper, None, None)
+        self.assertIn('\nEnvironment="PATH=/opt/tools%%dev/bin:/usr/bin"\n', unit)
+        self.assertNotIn("tools%dev", unit)
 
     def test_named_instance_has_its_own_identity(self):
         self.assertEqual(management.label("b"), "wtf.poolhouse.gateway.b")
@@ -769,7 +781,8 @@ class TestStatusIdentity(unittest.TestCase):
             **payload,
         }
         response = httpx.Response(
-            200, request=httpx.Request("GET", "http://localhost"), json=payload
+            200, request=httpx.Request("GET", "http://localhost"), headers={"Content-Type": "application/json"},
+            stream=httpx.ByteStream(json.dumps(payload).encode()),
         )
         with (
             patch.object(httpx, "stream", return_value=nullcontext(response)),
@@ -1070,6 +1083,78 @@ class TestInstanceServices(unittest.TestCase):
         self.assertFalse(self.file("linux", "a").exists())
 
 
+class TestHealthProbe(unittest.TestCase):
+    def respond(self, body, **headers):
+        response = httpx.Response(
+            200,
+            request=httpx.Request("GET", "http://localhost"),
+            headers={"Content-Type": "application/json", **headers},
+            stream=httpx.ByteStream(body),
+        )
+        return patch.object(httpx, "stream", return_value=nullcontext(response))
+
+    def test_slow_headers_stop_at_the_total_deadline(self):
+        with socket.socket() as server:
+            server.bind(("127.0.0.1", 0))
+            server.listen(1)
+            authority = "127.0.0.1:%d" % server.getsockname()[1]
+            done = threading.Event()
+
+            def trickle():
+                conn, _ = server.accept()
+                with conn:
+                    for byte in b"HTTP/1.1 200 OK\r\nX-Slow: " + b"a" * 100:
+                        if done.wait(0.05):
+                            return
+                        conn.sendall(bytes([byte]))
+
+            threading.Thread(target=trickle, daemon=True).start()
+            began = time.monotonic()
+            with (
+                patch.object(management, "HEALTH_DEADLINE", 0.3),
+                self.assertRaisesRegex(ValueError, "too slow"),
+            ):
+                management.health(authority)
+            done.set()
+        self.assertLess(time.monotonic() - began, 1)
+
+    def test_compressed_response_is_refused_before_decoding(self):
+        with self.respond(b"\x1f\x8b" + b"\0" * 32, **{"Content-Encoding": "gzip"}) as stream:
+            with self.assertRaisesRegex(ValueError, "compressed"):
+                management.health(poolhouse.AUTHORITY)
+        self.assertEqual(
+            stream.call_args.kwargs["headers"], {"Accept-Encoding": "identity"}
+        )
+
+    def test_deeply_nested_json_takes_the_failure_path(self):
+        depth = 20000
+        body = b"[" * depth + b"]" * depth
+        self.assertLess(len(body), management.HEALTH_LIMIT)
+        with self.respond(body), self.assertRaises(ValueError):
+            management.health(poolhouse.AUTHORITY)
+        code, output = report(body, {"docs": {}})
+        self.assertEqual(code, 1)
+        self.assertIn("No Poolhouse response", output)
+
+    def test_large_valid_registry_still_reports(self):
+        names = [f"s{i:03d}" + "x" * 59 for i in range(800)]
+        entries = {name: {} for name in names}
+        body = json.dumps(
+            {
+                "service": "poolhouse",
+                "registry": management.revision(entries),
+                "servers": {n: {"state": "check environment", "restarts": 0} for n in names},
+            },
+            separators=(",", ":"),
+        ).encode()
+        self.assertGreater(len(body), management.HEALTH_LIMIT)
+        code, output = report(body, entries)
+        self.assertEqual(code, 2, output[:200])
+        self.assertIn(f"{names[-1]}  check environment  restarts=0", output)
+        with self.respond(body), self.assertRaisesRegex(ValueError, "too large"):
+            management.health(poolhouse.AUTHORITY)
+
+
 class TestSideBySide(unittest.IsolatedAsyncioTestCase):
     async def test_two_gateways_keep_their_own_port_registry_and_child(self):
         temp = tempfile.TemporaryDirectory()
@@ -1078,25 +1163,6 @@ class TestSideBySide(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(Path, "home", return_value=home))
         base = {k: v for k, v in os.environ.items() if not k.startswith("POOLHOUSE_")}
         base.update(HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"))
-        gateways = {}
-        for name in ("side-a", "side-b"):
-            port = free_port()
-            token = secrets.token_hex(32)
-            write_registry(management.registry_path(name))
-            process = subprocess.Popen(
-                [
-                    sys.executable, str(management.ROOT / "poolhouse.py"),
-                    "--instance", name, "--port", str(port), "serve",
-                ],
-                env=dict(base, POOLHOUSE_BUILDER=token),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            self.addCleanup(stop, process)
-            gateways[name] = SimpleNamespace(
-                port=port, token=token, process=process, authority=f"127.0.0.1:{port}"
-            )
-
         async def ready(gateway):
             async with httpx.AsyncClient(trust_env=False) as http:
                 while True:
@@ -1118,6 +1184,27 @@ class TestSideBySide(unittest.IsolatedAsyncioTestCase):
                 return await demo.visit("guest", gateway.token)
 
         async with asyncio.timeout(40):
+            gateways = {}
+            for name in ("side-a", "side-b"):
+                port = free_port()
+                token = secrets.token_hex(32)
+                write_registry(management.registry_path(name))
+                process = subprocess.Popen(
+                    [
+                        sys.executable, str(management.ROOT / "poolhouse.py"),
+                        "--instance", name, "--port", str(port), "serve",
+                    ],
+                    env=dict(base, POOLHOUSE_BUILDER=token),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                self.addCleanup(stop, process)
+                gateways[name] = SimpleNamespace(
+                    port=port, token=token, process=process, authority=f"127.0.0.1:{port}"
+                )
+                # Wait before the next free_port(), which could return this port
+                # again until the gateway binds it.
+                await ready(gateways[name])
             for name, gateway in gateways.items():
                 self.assertEqual((await ready(gateway))["instance"], name)
             pids = {}

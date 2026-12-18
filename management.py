@@ -13,7 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-import time
+import threading
 from pathlib import Path
 
 import httpx
@@ -24,6 +24,8 @@ UNIT = "poolhouse.service"
 DEFAULT_PORT = 18790
 HEALTH_DEADLINE = 2
 HEALTH_LIMIT = 64 * 1024
+# Room for one route record: a 63-character name, its state and restart count.
+HEALTH_ROUTE_LIMIT = 256
 COMMANDS = (
     "init",
     "config",
@@ -177,22 +179,56 @@ def revision(entries):
     return hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
 
 
-def health(authority):
-    """Read a JSON /healthz within a total deadline and size cap, or raise."""
-    end = time.monotonic() + HEALTH_DEADLINE
+def health(authority, routes=0):
+    """Read a JSON /healthz within a total deadline and size cap, or raise ValueError.
+
+    The cap grows with the number of routes the caller expects, so a large valid
+    registry still reports. A worker thread bounds the whole exchange, headers
+    included, because httpx timeouts only bound each single wait.
+    """
+    limit = HEALTH_LIMIT + HEALTH_ROUTE_LIMIT * routes
+    result = {}
+
+    def probe():
+        try:
+            result["body"] = read_health(authority, limit)
+        except BaseException as exc:  # handed to the caller below
+            result["error"] = exc
+
+    worker = threading.Thread(target=probe, daemon=True)
+    worker.start()
+    worker.join(HEALTH_DEADLINE)
+    if worker.is_alive():
+        raise ValueError("Health response is too slow")
+    if "error" in result:
+        raise result["error"]
+    try:
+        return json.loads(result["body"])
+    except (RecursionError, ValueError) as exc:
+        raise ValueError("Health response is not valid JSON") from exc
+
+
+def read_health(authority, limit):
     url = f"http://{authority}/healthz"
-    with httpx.stream("GET", url, timeout=HEALTH_DEADLINE, trust_env=False) as response:
+    with httpx.stream(
+        "GET",
+        url,
+        headers={"Accept-Encoding": "identity"},
+        timeout=HEALTH_DEADLINE,
+        trust_env=False,
+    ) as response:
         response.raise_for_status()
         if response.headers.get("content-type", "").split(";")[0].strip() != "application/json":
             raise ValueError("Health response is not JSON")
+        if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
+            raise ValueError("Health response is compressed")
         body = b""
-        for chunk in response.iter_bytes():
+        # Count raw bytes, so nothing is decoded before the cap applies.
+        for chunk in response.iter_raw():
             body += chunk
-            if len(body) > HEALTH_LIMIT:
+            if len(body) > limit:
                 raise ValueError("Health response is too large")
-            if time.monotonic() > end:
-                raise ValueError("Health response is too slow")
-    return json.loads(body)
+    return body
 
 
 def same_instance(data, instance):
@@ -204,7 +240,7 @@ def same_instance(data, instance):
 
 def status(authority, entries, instance=None):
     try:
-        data = health(authority)
+        data = health(authority, len(entries))
     except (httpx.HTTPError, ValueError):
         print(f"No Poolhouse response on {authority}.")
         return 1
@@ -383,13 +419,17 @@ def installed(command, authority, args):
     return f"{authority.rsplit(':', 1)[0]}:{port}"
 
 
-def check_start(authority, instance):
+def check_start(authority, instance, registry=None):
     """Start only on a free port or one held by this instance's own gateway."""
     try:
         check_port(authority)
     except ValueError:
         try:
-            data = health(authority)
+            routes = len(load(registry)) if registry and registry.exists() else 0
+        except (OSError, TypeError, ValueError):
+            routes = 0
+        try:
+            data = health(authority, routes)
             ours = isinstance(data, dict) and data.get("service") == "poolhouse"
             ours = ours and same_instance(data, instance)
         except (httpx.HTTPError, ValueError):
@@ -463,7 +503,7 @@ def linux_service(args, registry, authority):
             systemctl("stop", name)
             print("Stopped. Automatic startup remains enabled.")
             return
-        check_start(authority, instance)
+        check_start(authority, instance, registry)
         systemctl(action, name)
     ready = prefix(instance, int(authority.rsplit(":", 1)[1]))
     print(f"User service started. Check {ready} status for server readiness.")
@@ -524,7 +564,7 @@ def service(args, registry, authority):
                     "Stopped for this login. Use start to resume or uninstall to disable login startup."
                 )
             return
-        check_start(authority, instance)
+        check_start(authority, instance, registry)
         if not loaded:
             launchctl("bootstrap", domain, str(plist))
         elif action == "restart":
