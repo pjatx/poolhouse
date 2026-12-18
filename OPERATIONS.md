@@ -57,19 +57,29 @@ Stop any foreground gateway first. Run the installer as the account that runs yo
 A background service needs its environment on every launch. Shell exports alone won't survive a reboot. Pick one of these options.
 
 - **Secret manager.** Provide an executable wrapper that supplies the environment using your manager and ends by running the supplied command with `exec "$@"`. Run `./poolhouse install --wrapper /absolute/path/to/your-wrapper`.
-- **Private environment file.** Prepare the file before adding any passes. These commands preserve existing entries. Stop if any command fails.
+- **Private environment file.** Prepare the file before adding any passes. This command preserves existing entries. It requires real directories owned by you with no group or other write access. If it fails, stop before adding passes.
 
 ```sh
-(
-  set -e
-  umask 077
-  mkdir -p "$HOME/.config/poolhouse"
-  file="$HOME/.config/poolhouse/service.env"
-  test ! -L "$file"
-  test ! -e "$file" || test -f "$file"
-  touch "$file"
-  chmod 600 "$file"
-)
+uv run --locked python - <<'PY'
+import os
+import stat
+from pathlib import Path
+
+folder = Path.home() / ".config" / "poolhouse"
+for directory in (folder.parent, folder):
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise SystemExit(f"Check ownership and permissions on {directory}")
+
+file = folder / "service.env"
+if not file.exists():
+    file.touch(mode=0o600, exist_ok=False)
+info = file.lstat()
+if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+    raise SystemExit(f"Expected a regular file owned only by you at {file}")
+file.chmod(0o600)
+PY
 ```
 
 Use your secret manager to fill in `~/.config/poolhouse/service.env` with one `NAME=value` per line. For the example above, add `POOLHOUSE_EDITOR` and `POOLHOUSE_TERMINAL`. Preserve any other entries and keep the file owned by you with mode `600`. Values set by the service manager take precedence. Keep each pass in one place.
