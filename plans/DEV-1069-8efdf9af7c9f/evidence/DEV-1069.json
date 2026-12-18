@@ -1,0 +1,8 @@
+{
+  "v": 1,
+  "ident": "DEV-1069",
+  "kind": "other",
+  "summary": "Poolhouse can now keep an optional local log of each call's client, route, tool, time taken and outcome. It is off by default, holds no arguments, results, headers, passes or error text, stays private and size-bounded, and never blocks a call when writing fails.",
+  "shots": [],
+  "clip": null
+}

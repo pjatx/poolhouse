@@ -161,9 +161,11 @@ def status(authority, entries):
     return 2 if degraded else 0
 
 
-def service_command(registry, env_file, wrapper):
+def service_command(registry, env_file, wrapper, audit_log=None):
     python = Path(sys.executable)
     args = [str(python), str(ROOT / "poolhouse.py"), "serve", str(registry)]
+    if audit_log:
+        args += ["--audit-log", str(audit_log)]
     if wrapper:
         launcher = wrapper.expanduser().resolve(strict=True)
         if not launcher.is_file() or not os.access(launcher, os.X_OK):
@@ -189,10 +191,10 @@ def service_command(registry, env_file, wrapper):
     return args
 
 
-def make_agent(registry, env_file, wrapper):
+def make_agent(registry, env_file, wrapper, audit_log=None):
     return {
         "Label": LABEL,
-        "ProgramArguments": service_command(registry, env_file, wrapper),
+        "ProgramArguments": service_command(registry, env_file, wrapper, audit_log),
         "WorkingDirectory": str(ROOT),
         "RunAtLoad": True,
         "KeepAlive": True,
@@ -233,8 +235,8 @@ def unit_arg(value):
     return '"' + unit_text(value).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def make_unit(registry, env_file, wrapper):
-    command = service_command(registry, env_file, wrapper)
+def make_unit(registry, env_file, wrapper, audit_log=None):
+    command = service_command(registry, env_file, wrapper, audit_log)
     # The colon prefix keeps systemd from expanding dollar signs in arguments.
     return f"""[Unit]
 Description=Poolhouse local MCP gateway
@@ -285,7 +287,7 @@ def linux_service(args, registry, authority):
                 f"{UNIT} already exists. Use start or restart if installed."
             )
         check_port(authority)
-        unit = make_unit(registry, args.env_file, args.wrapper)
+        unit = make_unit(registry, args.env_file, args.wrapper, args.audit_log)
         write_private(path, unit.encode())
         try:
             systemctl("daemon-reload")
@@ -361,7 +363,7 @@ def service(args, registry, authority):
                 "Already installed. Use start or restart, or uninstall before reinstalling."
             )
         check_port(authority)
-        agent = make_agent(registry, args.env_file, args.wrapper)
+        agent = make_agent(registry, args.env_file, args.wrapper, args.audit_log)
         write_private(plist, plistlib.dumps(agent))
         try:
             launchctl("bootstrap", domain, str(plist))
@@ -423,12 +425,18 @@ def main(validate, serve, authority):
     subs.add_parser(
         "status", help="Report live health and restart counts"
     ).add_argument("file", nargs="?", type=Path, default=registry)
-    subs.add_parser("serve", help="Run in the foreground").add_argument(
-        "file", nargs="?", type=Path, default=registry
-    )
+    serve_parser = subs.add_parser("serve", help="Run in the foreground")
+    serve_parser.add_argument("file", nargs="?", type=Path, default=registry)
     install = subs.add_parser(
         "install", help="Install and start a macOS or Linux user service"
     )
+    for sub in (serve_parser, install):
+        sub.add_argument(
+            "--audit-log",
+            type=Path,
+            metavar="PATH",
+            help="Append call outcomes to this private file. Off by default.",
+        )
     source = install.add_mutually_exclusive_group(required=True)
     source.add_argument(
         "--env-file", type=Path, help="Private file for uv to load at each startup"
@@ -444,6 +452,9 @@ def main(validate, serve, authority):
     if argv and not argv[0].startswith("-") and argv[0] not in COMMANDS:
         argv.insert(0, "serve")
     args = parser.parse_args(argv)
+    if getattr(args, "audit_log", None):
+        path = args.audit_log.expanduser()
+        args.audit_log = path.parent.resolve() / path.name
     try:
         if args.action in ("add", "remove"):
             edit(registry, args, validate)
@@ -485,7 +496,7 @@ def main(validate, serve, authority):
                     "No registry. Start with ./poolhouse add examples/context7.json"
                 )
             check_port(authority)
-            asyncio.run(serve(entries))
+            asyncio.run(serve(entries, audit_log=args.audit_log))
         else:
             if args.action == "install" and not entries:
                 raise ValueError("Add a server first")
