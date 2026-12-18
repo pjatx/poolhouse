@@ -1,18 +1,22 @@
 import asyncio
 import io
+import logging
 import os
 import plistlib
 import secrets
 import sys
 import tempfile
+import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import asynccontextmanager, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import anyio
 import httpx
-from mcp.types import ErrorData
+from mcp.shared.message import SessionMessage
+from mcp.types import ErrorData, JSONRPCMessage, JSONRPCResponse
 
 import demo
 import management
@@ -58,6 +62,37 @@ class TestRegistry(unittest.TestCase):
             other.write_text(value)
             with self.assertRaises(ValueError):
                 self.edit(action="add", file=other, client=None)
+        self.assertEqual(original, self.path.read_bytes())
+
+    def test_deadline_fields(self):
+        entry = {"command": "x", "clients": ["editor"]}
+        env = {"POOLHOUSE_EDITOR": secrets.token_hex(32)}
+        _, _, deadlines = poolhouse.prepare({"docs": entry}, env)["/servers/docs/mcp"]
+        self.assertEqual(deadlines, {"startup_timeout": 30, "call_timeout": 60})
+        for startup, call in [(60, 120), (1, 1), (3600, 3600)]:
+            servers = {
+                "docs": dict(entry, startup_timeout=startup, call_timeout=call)
+            }
+            _, _, deadlines = poolhouse.prepare(servers, env)["/servers/docs/mcp"]
+            self.assertEqual(
+                deadlines, {"startup_timeout": startup, "call_timeout": call}
+            )
+        for key in ("startup_timeout", "call_timeout"):
+            for value in (0, -5, 1.5, 60.0, "60", True, False, None, 3601):
+                with (
+                    self.subTest(key=key, value=value),
+                    self.assertRaisesRegex(ValueError, f"docs.{key}"),
+                ):
+                    poolhouse.validate({"docs": dict(entry, **{key: value})})
+
+        self.edit(action="add", file=self.example, client=None)
+        original = self.path.read_bytes()
+        other = self.home / "slow.json"
+        other.write_text(
+            '{"slow": {"command": "x", "clients": ["a"], "call_timeout": 0}}'
+        )
+        with self.assertRaisesRegex(ValueError, "slow.call_timeout"):
+            self.edit(action="add", file=other, client=None)
         self.assertEqual(original, self.path.read_bytes())
 
     def test_status_is_not_fooled_by_another_gateway(self):
@@ -258,3 +293,257 @@ class TestRecovery(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(current["flaky"]["restarts"], 1)
                     self.assertEqual(current["poolside"]["restarts"], 0)
                     self.assertEqual(await demo.visit("after", token, transport), pid)
+
+
+class TestDeadlines(unittest.IsolatedAsyncioTestCase):
+    """Deadlines on an accelerated clock: a scaled second is TIME_SCALE seconds."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        self.token = secrets.token_hex(32)
+        # Restarts cut in-flight requests on purpose; the SDK logs each one.
+        logging.disable(logging.ERROR)
+        self.addCleanup(logging.disable, logging.NOTSET)
+
+    def child(self, name, *options, **fields):
+        args = [str(Path(__file__).with_name("child.py")), str(self.dir / name)]
+        return {
+            "command": sys.executable,
+            "args": args + [str(option) for option in options],
+            "clients": ["builder"],
+            # A busy machine can't squeeze a launch into a scaled default.
+            "startup_timeout": 3600,
+            **fields,
+        }
+
+    def events(self, name):
+        path = self.dir / name
+        return path.read_text().splitlines() if path.exists() else []
+
+    @asynccontextmanager
+    async def serve(self, scale, servers):
+        with patch.object(poolhouse, "TIME_SCALE", scale):
+            env = {"POOLHOUSE_BUILDER": self.token}
+            async with (
+                asyncio.timeout(30),
+                poolhouse.gateway(servers, env) as app,
+                httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app),
+                    base_url="http://" + poolhouse.AUTHORITY,
+                ) as http,
+            ):
+                yield http
+
+    async def health(self, http):
+        return (await http.get("/healthz")).json()["servers"]
+
+    async def rpc(self, http, name, method, params):
+        reply = await http.post(
+            f"/servers/{name}/mcp",
+            headers={
+                "Authorization": f"Bearer {self.token}",
+                "Accept": "application/json, text/event-stream",
+            },
+            json={"jsonrpc": "2.0", "id": 7, "method": method, "params": params},
+        )
+        return reply.json() if reply.status_code == 200 else reply.status_code
+
+    async def call(self, http, name, tool, **arguments):
+        """Return (is_error, text) for a tool call, or the HTTP status."""
+        reply = await self.rpc(
+            http, name, "tools/call", {"name": tool, "arguments": arguments}
+        )
+        if isinstance(reply, int):
+            return reply
+        result = reply["result"]
+        return result.get("isError", False), result["content"][0]["text"]
+
+    async def test_startup_deadline(self):
+        # The sleep alone outlasts the default, and leaves the launch about
+        # 1.3 real seconds under the longer budget.
+        scale = 0.05
+        slow = ("--startup", 32 * scale)
+        hasty = self.child("hasty", *slow)
+        del hasty["startup_timeout"]
+        servers = {
+            # Long startup, short call: each budget applies only to its phase.
+            "patient": self.child(
+                "patient", *slow, startup_timeout=60, call_timeout=10
+            ),
+            "hasty": hasty,
+        }
+        async with self.serve(scale, servers) as http:
+            seen = set()
+            while "retrying" not in seen:
+                seen.add((await self.health(http))["hasty"]["state"])
+                await asyncio.sleep(0.01)
+            self.assertNotIn("up", seen)
+            self.assertEqual(await self.call(http, "hasty", "pid"), 503)
+            self.assertEqual((await self.health(http))["patient"]["state"], "up")
+            pid = await self.call(http, "patient", "pid")
+            self.assertFalse(pid[0])
+            error, text = await self.call(
+                http, "patient", "wait", seconds=20 * scale
+            )
+            self.assertTrue(error)
+            self.assertIn("10-second call_timeout", text)
+            self.assertEqual(await self.call(http, "patient", "pid"), pid)
+
+    async def test_slow_call_keeps_a_responsive_child(self):
+        scale = 0.02
+        servers = {
+            "patient": self.child("patient", call_timeout=120),
+            "hasty": self.child("hasty"),
+        }
+        async with self.serve(scale, servers) as http:
+            # Start at once: the idle ping skips the busy child, so a ping
+            # during the call can only be the probe that followed its timeout.
+            began = time.monotonic()
+
+            async def timed():
+                result = await self.call(http, "hasty", "wait", seconds=100 * scale)
+                return result, time.monotonic() - began
+
+            uri = f"wait:{100 * scale}"
+            patient, (hasty, waited), read = await asyncio.gather(
+                self.call(http, "patient", "wait", seconds=100 * scale),
+                timed(),
+                self.rpc(http, "hasty", "resources/read", {"uri": uri}),
+            )
+            pid = self.events("hasty")[0].removeprefix("init ")
+            self.assertEqual(patient[0], False)
+            self.assertTrue(patient[1].startswith("done "))
+            message = "Server did not reply within its 60-second call_timeout"
+            self.assertEqual(hasty, (True, message))
+            self.assertLess(waited, 90 * scale)
+            self.assertEqual(read["error"], {"code": 408, "message": message})
+
+            while "end wait" not in self.events("hasty"):
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(10 * scale)  # the late reply is routed and dropped
+            events = self.events("hasty")
+            self.assertEqual(events.count("start wait"), 1)
+            during = events[events.index("start wait") : events.index("end wait")]
+            self.assertIn("ping", during)
+            self.assertEqual(
+                (await self.health(http))["hasty"], {"state": "up", "restarts": 0}
+            )
+            self.assertEqual(await self.call(http, "hasty", "pid"), (False, pid))
+            done = await self.call(http, "hasty", "wait", seconds=1 * scale)
+            self.assertEqual(done, (False, f"done {pid}"))
+
+    async def test_silent_child_restarts_under_traffic(self):
+        scale = 0.02
+        servers = {"silent": self.child("silent"), "sibling": self.child("sibling")}
+        async with self.serve(scale, servers) as http:
+            _, before = await self.call(http, "silent", "pid")
+            sibling = await self.call(http, "sibling", "pid")
+            freeze = asyncio.create_task(
+                self.call(http, "silent", "freeze", seconds=3600)
+            )
+            # Overlapping calls keep the child busy, so the idle ping never runs.
+            traffic = []
+            while (await self.health(http))["silent"]["restarts"] == 0:
+                traffic.append(asyncio.create_task(self.call(http, "silent", "pid")))
+                self.assertEqual(await self.call(http, "sibling", "pid"), sibling)
+                await asyncio.sleep(0.05)
+            self.assertNotIn("ping", self.events("silent"))
+            message = "Server did not reply within its 60-second call_timeout"
+            self.assertEqual(await freeze, (True, message))
+            outcomes = await asyncio.gather(*traffic, return_exceptions=True)
+            self.assertIn(503, outcomes)
+            while (await self.health(http))["silent"]["state"] != "up":
+                await asyncio.sleep(0.01)
+            error, after = await self.call(http, "silent", "pid")
+            self.assertFalse(error)
+            self.assertNotEqual(after, before)
+            self.assertEqual(
+                await self.health(http),
+                {
+                    "silent": {"state": "up", "restarts": 1},
+                    "sibling": {"state": "up", "restarts": 0},
+                },
+            )
+
+    async def test_child_that_stops_reading_gets_bounded_errors(self):
+        scale = 0.02
+        marker = self.dir / "deaf.once"
+        marker.touch()
+        servers = {
+            "deaf": self.child("deaf", "--deaf", marker),
+            "sibling": self.child("sibling"),
+        }
+        async with self.serve(scale, servers) as http:
+            while "deaf" not in self.events("deaf"):
+                await asyncio.sleep(0.01)
+            before = self.events("deaf")[0]
+            sibling = await self.call(http, "sibling", "pid")
+            # More than the pipe and the writer's buffer hold: the writer blocks
+            # and later requests wait to be handed to it.
+            padding = "x" * 100_000
+            began = time.monotonic()
+            *calls, listed = await asyncio.gather(
+                *(self.call(http, "deaf", "pid", padding=padding) for _ in range(6)),
+                self.rpc(http, "deaf", "tools/list", {}),
+            )
+            # Bounded, not hung: about one deadline plus the time to relay.
+            self.assertLess(time.monotonic() - began, 120 * scale)
+            message = "Server did not reply within its 60-second call_timeout"
+            self.assertEqual(calls, [(True, message)] * 6)
+            self.assertEqual(listed["error"], {"code": 408, "message": message})
+            self.assertEqual(await self.call(http, "sibling", "pid"), sibling)
+            recovered = {"state": "up", "restarts": 1}
+            while (await self.health(http))["deaf"] != recovered:
+                await asyncio.sleep(0.01)
+            error, pid = await self.call(http, "deaf", "pid")
+            self.assertFalse(error)
+            self.assertEqual(self.events("deaf")[-1], f"init {pid}")
+            self.assertNotEqual(before, f"init {pid}")
+
+
+class TestLateReplies(unittest.IsolatedAsyncioTestCase):
+    """A reply to a request Poolhouse already gave up on can't end the session."""
+
+    @asynccontextmanager
+    async def session(self):
+        self.child, reader = anyio.create_memory_object_stream(10)
+        writer, self.requests = anyio.create_memory_object_stream(10)
+        with patch.object(poolhouse, "TIME_SCALE", 0.01):
+            async with poolhouse.WatchedSession(reader, writer) as session:
+                session.call_timeout = 200
+                yield session
+                self.assertFalse(session.closed.is_set())
+
+    async def received(self):
+        return (await self.requests.receive()).message.root.id
+
+    async def reply(self, id):
+        response = JSONRPCResponse(jsonrpc="2.0", id=id, result={"tools": []})
+        await self.child.send(SessionMessage(JSONRPCMessage(response)))
+
+    async def test_reply_after_its_request_was_retired(self):
+        async with self.session() as session:
+            session.call_timeout = 5
+            with self.assertRaises(poolhouse.DeadlineError):
+                await session.list_tools()
+            session.call_timeout = 200
+            retired = await self.received()
+            other = asyncio.create_task(session.list_tools())
+            await self.reply(retired)
+            await self.reply(await self.received())
+            self.assertEqual((await other).tools, [])
+
+    async def test_reply_routed_as_its_request_is_retired(self):
+        async with self.session() as session:
+            retiring = asyncio.create_task(session.list_tools())
+            other = asyncio.create_task(session.list_tools())
+            first, second = await self.received(), await self.received()
+            # The reply is mid-routing when its request goes away.
+            await self.reply(first)
+            retiring.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await retiring
+            await self.reply(second)
+            self.assertEqual((await other).tools, [])

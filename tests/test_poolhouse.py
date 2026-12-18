@@ -41,7 +41,7 @@ class TestConfiguration(unittest.TestCase):
         servers = registry()
         servers["poolside"]["env"] = ["EXAMPLE_REGION"]
         plans = poolhouse.prepare(servers, env)
-        command, _ = plans["/servers/poolside/mcp"]
+        command, _, _ = plans["/servers/poolside/mcp"]
         self.assertEqual(command.env, {"EXAMPLE_REGION": "north"})
         servers["poolside"]["env"] = ["POOLHOUSE_BUILDER"]
         with self.assertRaises(ValueError):
