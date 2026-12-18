@@ -1,0 +1,37 @@
+{
+ "schema_version": 1,
+ "run_id": "DEV-1069-48444f4f-c9d8-4522-a62d-db6e022dc456",
+ "attempt_id": "0002",
+ "head_sha": "345693e31e2c3f94c95a296cd28614079d32818e",
+ "kind": "review",
+ "scope": "task:poolhouse-ghx",
+ "verdict": "FAIL",
+ "cycle": 4,
+ "reviewer": "openai codex gpt-6.2-sol high",
+ "findings": 1,
+ "critical": 1,
+ "source": "reviews/t1-reverify-3.md",
+ "finding_titles": [
+  "An active-file metadata error during rotation silently exceeds the size bound and loses recent records"
+ ],
+ "finding_severities": [
+  {
+   "title": "An active-file metadata error during rotation silently exceeds the size bound and loses recent records",
+   "severity": "critical"
+  }
+ ],
+ "plan_verifications": [
+  {
+   "plan_review_id": "0001",
+   "correction_id": "PL-1",
+   "binding_sha256": "2abe08d625d241ecb1657e2a1771e9efb612bb0a3e909100fc3277832406a7e6",
+   "verification": "A real two-route synthetic gateway logged check_in only on its advertising route, substituted unknown on the other route and for an advertised name containing another configured pass, and the pass was absent from the log."
+  },
+  {
+   "plan_review_id": "0001",
+   "correction_id": "PL-3",
+   "binding_sha256": "2abe08d625d241ecb1657e2a1771e9efb612bb0a3e909100fc3277832406a7e6",
+   "verification": "Both initial and rotation opens share the nonblocking no-follow open and descriptor fstat guard, independent FIFO checks verified rejection before chmod or write and descriptor closure when opened, and the gateway failure-path test preserved both routes and the denial status with one warning each."
+  }
+ ]
+}
