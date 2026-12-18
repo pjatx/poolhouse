@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1062-6e188f56-e2ec-4de8-a9a1-e06108ca91ef",
+  "attempt_id": "0001",
+  "head_sha": "9281fc923079d8ffe9f1f3ce913c1917cd4df10e",
+  "kind": "review",
+  "scope": "task:poolhouse-7kb",
+  "verdict": "FAIL",
+  "cycle": 2,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 1,
+  "critical": 1,
+  "source": "reviews/task-reverify-2.md",
+  "finding_titles": [
+    "A full wildcard accept queue still lets macOS start on an occupied port"
+  ],
+  "finding_severities": [
+    {
+      "title": "A full wildcard accept queue still lets macOS start on an occupied port",
+      "severity": "critical"
+    }
+  ],
+  "plan_verifications": [
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-2",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "Named health emits its instance, and status rejects a different or missing instance before comparing the same registry revision. Default status accepts the legacy shape."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-3",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "Both option orders, equals forms, an instance named serve, legacy positional registries and generated service arguments passed the CLI parsing test."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-4",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "The authority resolves at call time for the bind, banner, Host check and MCP allowed_hosts, and the unchanged patched-authority loopback test passed."
+    }
+  ]
+}

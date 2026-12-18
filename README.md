@@ -49,6 +49,7 @@ Poolhouse runs on the machine where your agents run. Use the foreground command 
 | Check live health | `./poolhouse status` |
 | Remove a server | `./poolhouse remove context7` |
 | Apply registry changes to the user service | `./poolhouse restart` |
+| Run a second gateway on another port | [Run a second instance](OPERATIONS.md#run-a-second-instance) |
 
 Set up [client passes](#client-passes) before starting. Registry edits take effect on restart. [Read the operations guide](OPERATIONS.md) for service controls, recovery and removal.
 

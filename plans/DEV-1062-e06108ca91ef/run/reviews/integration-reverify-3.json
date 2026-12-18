@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1062-6e188f56-e2ec-4de8-a9a1-e06108ca91ef",
+  "attempt_id": "0001",
+  "head_sha": "895cfdb4bb96c016815759327499426655b30dce",
+  "kind": "review",
+  "scope": "integration",
+  "cycle": 3,
+  "verdict": "PASS",
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 0,
+  "critical": 0,
+  "source": "reviews/integration-reverify-3.md",
+  "finding_titles": [],
+  "finding_severities": [],
+  "plan_verifications": [
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-1",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "Both service backends recovered the recorded port with --port omitted and refused start and restart while stopped against foreign loopback and wildcard listeners, with zero manager mutations and byte-identical definitions (management.py:360, management.py:440, management.py:452, management.py:500, management.py:513, tests/test_management.py:752)."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-2",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "Named /healthz returned the selected instance, status accepted its own gateway and rejected another with an identical registry, and unnamed health retained the legacy shape (poolhouse.py:206, management.py:202, tests/test_management.py:573, tests/test_management.py:590, tests/test_management.py:913)."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-3",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "The CLI test passed for both leading option orders, equals forms, an instance named serve, legacy positional registry dispatch with and without options, and generated launcher arguments (management.py:71, management.py:572, management.py:579, tests/test_management.py:426)."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-4",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "All four gateway entry points resolve omitted authorities at call time, and the unchanged real loopback test passed with AUTHORITY patched and lockfile-matched dependencies (poolhouse.py:147, poolhouse.py:204, poolhouse.py:258, poolhouse.py:287, tests/test_poolhouse.py:56)."
+    }
+  ]
+}
