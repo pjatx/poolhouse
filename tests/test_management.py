@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 import os
 import plistlib
 import secrets
@@ -17,6 +18,35 @@ from mcp.types import ErrorData
 import demo
 import management
 import poolhouse
+
+FLAKY = (
+    "import os,threading,time,runpy,sys\n"
+    "def watch():\n"
+    "    while not os.path.exists(sys.argv[1]): time.sleep(.03)\n"
+    "    os.unlink(sys.argv[1])\n"
+    "    os._exit(4)\n"
+    "threading.Thread(target=watch,daemon=True).start()\n"
+    "runpy.run_path(sys.argv[2],run_name='__main__')\n"
+)
+
+
+def report(body, entries):
+    response = httpx.Response(
+        200, request=httpx.Request("GET", "http://localhost"), content=body
+    )
+    with (
+        patch.object(httpx, "get", return_value=response),
+        redirect_stdout(io.StringIO()) as output,
+    ):
+        code = management.status(poolhouse.AUTHORITY, entries)
+    return code, output.getvalue()
+
+
+def client(app):
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://" + poolhouse.AUTHORITY,
+    )
 
 
 class TestRegistry(unittest.TestCase):
@@ -61,44 +91,47 @@ class TestRegistry(unittest.TestCase):
         self.assertEqual(original, self.path.read_bytes())
 
     def test_status_is_not_fooled_by_another_gateway(self):
-        def check(payload):
-            payload.setdefault("registry", management.revision({"docs": {}}))
-            response = httpx.Response(
-                200, request=httpx.Request("GET", "http://localhost"), json=payload
-            )
-            with (
-                patch.object(httpx, "get", return_value=response),
-                redirect_stdout(io.StringIO()),
-            ):
-                return management.status(poolhouse.AUTHORITY, {"docs": {}})
+        saved = {"docs": {}}
 
+        def check(payload, entries=saved):
+            payload.setdefault("registry", management.revision(entries))
+            return report(json.dumps(payload).encode(), entries)[0]
+
+        up = {"docs": {"state": "up", "restarts": 0}}
         self.assertEqual(check({"status": "ok", "servers": {}}), 1)
-        self.assertEqual(
-            check(
-                {
-                    "service": "poolhouse",
-                    "servers": {"docs": {"state": "up", "restarts": 0}},
-                    "registry": "changed",
-                }
-            ),
-            1,
-        )
         self.assertEqual(check({"service": "poolhouse"}), 1)
         for servers in ([], {"docs": None}, {"docs": {}},
                         {"docs": {"state": "up"}}, {"docs": {"restarts": 1}},
                         {"docs": {"state": "up", "restarts": True}}):
             with self.subTest(servers=servers):
                 self.assertEqual(check({"service": "poolhouse", "servers": servers}), 1)
-        for state, expected in [("retrying", 1), ("up", 0), ("check environment", 1)]:
-            self.assertEqual(
-                check(
-                    {
-                        "service": "poolhouse",
-                        "servers": {"docs": {"state": state, "restarts": 0}},
-                    }
-                ),
-                expected,
-            )
+        valid = management.revision(saved)
+        for registry in (None, 7, "changed", valid.upper(), valid[:-1], valid + "0"):
+            with self.subTest(registry=registry):
+                self.assertEqual(
+                    check({"service": "poolhouse", "servers": up, "registry": registry}), 1
+                )
+        self.assertEqual(
+            report(json.dumps({"service": "poolhouse", "servers": up}).encode(), saved)[0], 1
+        )
+        for state, expected in [("retrying", 2), ("up", 0), ("check environment", 2),
+                                ("starting", 2), ("down", 2)]:
+            with self.subTest(state=state):
+                self.assertEqual(
+                    check({"service": "poolhouse",
+                           "servers": {"docs": {"state": state, "restarts": 0}}}),
+                    expected,
+                )
+        other = management.revision({"docs": {"command": "other"}})
+        self.assertEqual(
+            check({"service": "poolhouse", "servers": up, "registry": other}), 2
+        )
+        self.assertEqual(
+            check({"service": "poolhouse", "servers": {}}), 2
+        )
+        self.assertEqual(
+            check({"service": "poolhouse", "servers": up}, {"docs": {}, "more": {}}), 2
+        )
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS login agent")
     def test_launch_agent_lifecycle(self):
@@ -197,15 +230,7 @@ class TestRecovery(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / "stop"
             script = Path(directory) / "flaky.py"
-            script.write_text(
-                "import os,threading,time,runpy,sys\n"
-                "def watch():\n"
-                "    while not os.path.exists(sys.argv[1]): time.sleep(.03)\n"
-                "    os.unlink(sys.argv[1])\n"
-                "    os._exit(4)\n"
-                "threading.Thread(target=watch,daemon=True).start()\n"
-                "runpy.run_path(sys.argv[2],run_name='__main__')\n"
-            )
+            script.write_text(FLAKY)
             flaky = dict(entry, args=[str(script), str(marker), entry["args"][0]])
             servers = {
                 "poolside": entry,
@@ -258,3 +283,184 @@ class TestRecovery(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(current["flaky"]["restarts"], 1)
                     self.assertEqual(current["poolside"]["restarts"], 0)
                     self.assertEqual(await demo.visit("after", token, transport), pid)
+
+
+class TestReadiness(unittest.IsolatedAsyncioTestCase):
+    def float_entry(self, **changes):
+        return {
+            "command": sys.executable,
+            "args": [str(demo.ROOT / "examples/float.py")],
+            "clients": ["builder"],
+        } | changes
+
+    async def probe(self, http):
+        ready = await http.get("/readyz")
+        health = await http.get("/healthz")
+        for result in (ready, health):
+            self.assertEqual(result.headers["cache-control"], "no-store")
+        self.assertEqual(health.status_code, 200)
+        self.assertEqual(list(health.json()), ["service", "registry", "servers"])
+        self.assertEqual(health.json()["servers"], ready.json()["servers"])
+        return ready, health
+
+    async def test_readyz_reports_each_route_state(self):
+        registry = management.revision({"docs": {}})
+        states = {
+            "docs": ("starting", 0),
+            "later": ("starting", 2),
+            "notes": ("up", 0),
+            "search": ("check environment", 0),
+            "tasks": ("retrying", 1),
+            "files": ("down", 3),
+        }
+        routes = {
+            f"/servers/{name}/mcp": poolhouse.Route([b"x"], state=state, restarts=count)
+            for name, (state, count) in states.items()
+        }
+        servers = {
+            name: {"state": state, "restarts": count}
+            for name, (state, count) in states.items()
+        }
+        async with client(poolhouse.make_app(routes, registry)) as http:
+            ready, health = await self.probe(http)
+            self.assertEqual(ready.status_code, 503)
+            self.assertEqual(
+                ready.json(),
+                {
+                    "service": "poolhouse",
+                    "registry": registry,
+                    "ready": False,
+                    "unavailable": ["docs", "files", "later", "search", "tasks"],
+                    "servers": servers,
+                },
+            )
+            self.assertEqual(
+                health.json(),
+                {"service": "poolhouse", "registry": registry, "servers": servers},
+            )
+            for route in routes.values():
+                route.state = "up"
+            ready, _ = await self.probe(http)
+            self.assertEqual(ready.status_code, 200)
+            self.assertEqual(
+                (ready.json()["ready"], ready.json()["unavailable"]), (True, [])
+            )
+            self.assertEqual(ready.json()["servers"]["files"], {"state": "up", "restarts": 3})
+            self.assertEqual(
+                (await http.get("/readyz", headers={"Origin": "https://example.org"})).status_code,
+                403,
+            )
+            self.assertEqual(
+                (await http.get("/readyz", headers={"Host": "localhost"})).status_code, 403
+            )
+            self.assertEqual((await http.get("/readyz?full=1")).status_code, 404)
+            for method in ("POST", "PUT", "DELETE"):
+                self.assertEqual((await http.request(method, "/readyz")).status_code, 404)
+        async with client(poolhouse.make_app({}, registry)) as http:
+            ready, _ = await self.probe(http)
+            self.assertEqual(ready.status_code, 200)
+            self.assertEqual(
+                ready.json(),
+                {"service": "poolhouse", "registry": registry, "ready": True,
+                 "unavailable": [], "servers": {}},
+            )
+
+    async def test_one_failing_child_degrades_only_itself(self):
+        token = secrets.token_hex(32)
+        setting = secrets.token_hex(16)
+        guest = "guest" + secrets.token_hex(8)
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "stop"
+            script = Path(directory) / "flaky.py"
+            script.write_text(FLAKY)
+            float_path = str(demo.ROOT / "examples/float.py")
+            servers = {
+                "poolside": self.float_entry(),
+                "calm": self.float_entry(env=["CALM_SETTING"]),
+                "flaky": self.float_entry(args=[str(script), str(marker), float_path]),
+            }
+            environ = {"POOLHOUSE_BUILDER": token, "CALM_SETTING": setting}
+            async with (
+                asyncio.timeout(30),
+                poolhouse.gateway(servers, environ) as app,
+                client(app) as http,
+            ):
+
+                async def flaky_state():
+                    return (await http.get("/healthz")).json()["servers"]["flaky"]
+
+                ready, health = await self.probe(http)
+                self.assertEqual(ready.status_code, 200)
+                self.assertEqual(ready.json()["unavailable"], [])
+                self.assertEqual(report(health.content, servers)[0], 0)
+                await demo.visit(guest, token, http._transport)
+                marker.touch()
+                while (await flaky_state())["state"] != "retrying":
+                    await asyncio.sleep(0.03)
+                ready, health = await self.probe(http)
+                self.assertEqual(ready.status_code, 503)
+                self.assertFalse(ready.json()["ready"])
+                self.assertEqual(ready.json()["unavailable"], ["flaky"])
+                self.assertEqual(
+                    ready.json()["servers"],
+                    {
+                        "calm": {"state": "up", "restarts": 0},
+                        "flaky": {"state": "retrying", "restarts": 0},
+                        "poolside": {"state": "up", "restarts": 0},
+                    },
+                )
+                code, output = report(health.content, servers)
+                self.assertEqual(code, 2)
+                lines = output.splitlines()
+                self.assertIn("calm  up  restarts=0", lines)
+                self.assertIn("poolside  up  restarts=0", lines)
+                self.assertIn("flaky  retrying  restarts=0", lines)
+                for secret in (token, setting, guest):
+                    for text in (ready.text, health.text, output):
+                        self.assertNotIn(secret, text)
+                while (await flaky_state())["state"] != "up":
+                    await asyncio.sleep(0.05)
+                ready, health = await self.probe(http)
+                self.assertEqual(ready.status_code, 200)
+                self.assertEqual(ready.json()["unavailable"], [])
+                self.assertEqual(
+                    ready.json()["servers"]["flaky"], {"state": "up", "restarts": 1}
+                )
+                code, output = report(health.content, servers)
+                self.assertEqual(code, 0)
+                self.assertIn("flaky  up  restarts=1", output.splitlines())
+
+    async def test_missing_setting_is_not_ready(self):
+        token = secrets.token_hex(32)
+        servers = {"unconfigured": self.float_entry(env=["REQUIRED_SETTING"])}
+        async with (
+            asyncio.timeout(10),
+            poolhouse.gateway(servers, {"POOLHOUSE_BUILDER": token}) as app,
+            client(app) as http,
+        ):
+            ready, health = await self.probe(http)
+        self.assertEqual(ready.status_code, 503)
+        self.assertEqual(ready.json()["unavailable"], ["unconfigured"])
+        self.assertEqual(
+            ready.json()["servers"],
+            {"unconfigured": {"state": "check environment", "restarts": 0}},
+        )
+        code, output = report(health.content, servers)
+        self.assertEqual(code, 2)
+        self.assertIn("unconfigured  check environment  restarts=0", output.splitlines())
+        self.assertNotIn(token, ready.text + output)
+
+    async def test_pending_registry_change_keeps_live_readiness(self):
+        live = {"docs": self.float_entry()}
+        saved = {"docs": self.float_entry(args=["-c", "pass"])}
+        routes = {"/servers/docs/mcp": poolhouse.Route([b"x"], state="up")}
+        async with client(poolhouse.make_app(routes, management.revision(live))) as http:
+            ready, health = await self.probe(http)
+        self.assertEqual(ready.status_code, 200)
+        self.assertEqual(ready.json()["registry"], management.revision(live))
+        self.assertTrue(ready.json()["ready"])
+        code, output = report(health.content, saved)
+        self.assertEqual(code, 2)
+        self.assertIn("Live settings differ", output)
+        self.assertIn("docs  up  restarts=0", output.splitlines())
+        self.assertEqual(report(health.content, live)[0], 0)

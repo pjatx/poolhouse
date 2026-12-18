@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import plistlib
+import re
 import shutil
 import socket
 import subprocess
@@ -117,16 +118,17 @@ def status(authority, entries):
         print(f"A different service is listening on {authority}.")
         return 1
     live = data.get("servers")
+    registry = data.get("registry")
     if not isinstance(live, dict) or any(
         not isinstance(record, dict)
         or not isinstance(record.get("state"), str)
         or type(record.get("restarts")) is not int
         or record["restarts"] < 0
         for record in live.values()
-    ):
+    ) or not (isinstance(registry, str) and re.fullmatch(r"[0-9a-f]{64}", registry)):
         print(f"Unrecognized Poolhouse health response on {authority}.")
         return 1
-    pending = data.get("registry") != revision(entries)
+    pending = registry != revision(entries)
     if pending:
         print(
             "Live settings differ from this file. Check the registry and restart to apply it."
@@ -139,11 +141,12 @@ def status(authority, entries):
         else:
             suffix = " (absent from saved registry)" if name not in entries else ""
             print(f"{name}  {record['state']}  restarts={record['restarts']}{suffix}")
-    return int(
+    degraded = (
         pending
         or entries.keys() != live.keys()
         or any(v["state"] != "up" for v in live.values())
     )
+    return 2 if degraded else 0
 
 
 def service_command(registry, env_file, wrapper):
