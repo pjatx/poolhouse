@@ -89,4 +89,24 @@ fake `httpx.get` response); never the live gateway on 127.0.0.1:18790.
 
 ## Carried findings
 
-none
+Plan review 0001 (cycle 1): FAIL with 3 findings, 0 Critical, approach retained. Accepted
+at zero Critical; the three findings below are advisory for the implementer and reviewers,
+not acceptance criteria.
+
+- **PL-1 (advisory).** `supervise()` cycles `starting` -> `up` -> `down` -> `retrying` ->
+  `starting` (restart count increments before the next `starting`), so `starting` can carry
+  restarts > 0. Every non-`up` state must keep the name in `unavailable` (503, CLI exit 2).
+  Exercise startup deterministically: `gateway(..., wait_ready=False)` with a controlled
+  launch barrier, or an isolated `Route` snapshot passed to `make_app`; the default
+  `wait_ready=True` can skip the initial `starting` state.
+- **PL-2 (advisory).** "All up" and "Recovered" mean 200 only when every route is `up`;
+  CLI exit 0 also needs matching saved/live names and fingerprint. The existing recovery
+  fixture has an absent executable and an unconfigured server, so use an isolated set with
+  one recoverable failing child and healthy siblings for 200 -> 503 -> 200 and the CLI
+  counts; exercise the missing setting separately (`check environment`, restarts 0).
+- **PL-3 (advisory).** Before comparing fingerprints, validate the live `registry` value as
+  a 64-char lowercase hex SHA-256; a missing, null or malformed fingerprint is an
+  unrecognized response (exit 1), a valid differing one is a pending change (exit 2),
+  including a same-name config change. Replace the artificial `"changed"` fingerprint in
+  the existing test with a valid different revision. Keep `status` on `/healthz` so a
+  degraded gateway's 503 is never read as an HTTP failure.
