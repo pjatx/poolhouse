@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1061-2a07201f-2991-4daa-a0cf-1f28b480dcfc",
+  "attempt_id": "0001",
+  "head_sha": "d4932a3ee31a1c76c9953c4560baba52241f20bb",
+  "kind": "review",
+  "scope": "task:poolhouse-gx3",
+  "verdict": "PASS",
+  "cycle": 3,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 0,
+  "critical": 0,
+  "source": "reviews/task-reverify-2.md",
+  "finding_titles": [],
+  "finding_severities": [],
+  "plan_verifications": [
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-1",
+      "binding_sha256": "fafa322adb5aa7c98b543b75f319cff60b026b2012159496a21461c79595b93d",
+      "verification": "poolhouse.py:122-142,227-249 retain the disabled SDK read timer, full-request move_on_after scope, startup budget and separate ping/call deadlines. tests/test_management.py:434-463,465-506,541-574 pass including bounded errors and recovery when the child stops reading stdin."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-2",
+      "binding_sha256": "fafa322adb5aa7c98b543b75f319cff60b026b2012159496a21461c79595b93d",
+      "verification": "poolhouse.py:144-154 confines retired-stream ClosedResourceError/BrokenResourceError handling to response routing and retains genuine session-close signaling. tests/test_management.py:616-639 pass both late-reply scenarios with unrelated requests succeeding."
+    }
+  ]
+}
