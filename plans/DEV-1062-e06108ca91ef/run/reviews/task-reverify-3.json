@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1062-6e188f56-e2ec-4de8-a9a1-e06108ca91ef",
+  "attempt_id": "0001",
+  "head_sha": "4b21152be2950d0ff6dc7500a3ca732178bf6f79",
+  "kind": "review",
+  "scope": "task:poolhouse-7kb",
+  "verdict": "PASS",
+  "cycle": 3,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 0,
+  "critical": 0,
+  "source": "reviews/task-reverify-3.md",
+  "finding_titles": [],
+  "finding_severities": [],
+  "plan_verifications": [
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-1",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "With the service stopped and the recorded port held by a full wildcard accept queue, start and restart both refused without manager mutation or a plist change."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-2",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "Named health emits the exact instance and status verifies it before the registry revision, with passing identical-registry mismatch and legacy default cases."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-3",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "Both global option orders and equals forms passed before implicit registry dispatch, including an instance named serve and generated service arguments."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-4",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "The omitted authority resolves at call time for bind, banner, Host validation and MCP allowed_hosts, and the unchanged patched-authority loopback test passed."
+    }
+  ]
+}

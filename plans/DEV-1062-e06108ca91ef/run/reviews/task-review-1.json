@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1062-6e188f56-e2ec-4de8-a9a1-e06108ca91ef",
+  "attempt_id": "0001",
+  "head_sha": "bf26963e26d432b19c1fcb85a6d71737baabba8e",
+  "kind": "review",
+  "scope": "task:poolhouse-7kb",
+  "verdict": "FAIL",
+  "cycle": 1,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 3,
+  "critical": 1,
+  "source": "reviews/task-review-1.md",
+  "finding_titles": [
+    "macOS can start a stopped service on a port held by a wildcard listener",
+    "Service readiness messages direct users to the default gateway",
+    "systemd lifecycle commands can reject a generated unit with a Unicode path"
+  ],
+  "finding_severities": [
+    {
+      "title": "macOS can start a stopped service on a port held by a wildcard listener",
+      "severity": "critical"
+    },
+    {
+      "title": "Service readiness messages direct users to the default gateway",
+      "severity": "normal"
+    },
+    {
+      "title": "systemd lifecycle commands can reject a generated unit with a Unicode path",
+      "severity": "normal"
+    }
+  ],
+  "plan_verifications": [
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-2",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "Named health reports its instance and status verifies identity before revision, with tests for same-registry cross-instance refusal and the legacy default response."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-3",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "Global option parsing runs before implicit serve dispatch, with tests for both orders, equals forms, the name serve, positional registries and generated service argv."
+    },
+    {
+      "plan_review_id": "0001",
+      "correction_id": "PL-4",
+      "binding_sha256": "60a7cc07767ff667ccda5921baa305265515f9fdecd468d2e82f0f7801432ab6",
+      "verification": "Omitted authority resolves at call time through bind, banner, Host and MCP allowed_hosts, and the unchanged patched-authority loopback test passes."
+    }
+  ]
+}
