@@ -131,3 +131,26 @@ Proof: `uv run --python 3.13 --locked python -m unittest discover -s tests -v`
 and `uv run --python 3.13 --locked demo.py`.
 
 ## Carried findings
+
+Plan review 0001 (one cycle, zero Critical, accepted). The entries below are advice
+for the implementer and code reviewers, not acceptance criteria.
+
+- Advice PL-1 (normal): `onboarding.sources` still applies the old client regex to
+  `--source client=path`; use the same profile grammar so `hermes-work=<file>` works.
+- Advice PL-2 (normal): `choose` validates only the new selections before the
+  preview; validate the saved entries plus the selections so alias and pass-name
+  collisions with saved profiles are refused before the preview. The locked
+  `save_changes` validation stays the authority.
+- Advice PL-3 (normal): DEV-1062 (open PR #5) adds a positional-capable
+  `command="./poolhouse"` parameter to `render`, `instructions` and `choose`. Do not
+  add or reorder positional parameters on those functions here; add nothing that
+  would conflict with that parameter. Check a trial merge with the DEV-1062 branch
+  and run the suite there as an integration check.
+- Advice PL-4 (normal): the live loopback test should take the URL and pass
+  variable from the rendered configs, not a hard-coded path, and mix list and map
+  entries in one registry.
+- Advice PL-5 (normal): pin the valid boundaries too: a repeated legacy list
+  client on one route, the same alias used by different profiles, one profile
+  with different aliases on several routes, a pass-name collision split across
+  routes, and missing or duplicate pass values in map form keeping the existing
+  blocked-route and error behaviour with the normalized name.
