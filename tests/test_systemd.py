@@ -38,9 +38,12 @@ class TestSystemd(unittest.TestCase):
             }[args[2]]
         return ""
 
-    def service(self, action, wrapper=None):
+    def service(self, action, wrapper=None, audit_log=None):
         args = SimpleNamespace(
-            action=action, env_file=None if wrapper else self.source, wrapper=wrapper
+            action=action,
+            env_file=None if wrapper else self.source,
+            wrapper=wrapper,
+            audit_log=audit_log,
         )
         management.service(args, self.registry, "127.0.0.1:18790")
 
@@ -65,6 +68,11 @@ class TestSystemd(unittest.TestCase):
         )
         self.assertFalse(self.unit.exists())
         self.assertTrue(self.source.exists())
+
+    def test_audit_log_in_start_command(self):
+        log = self.root / "audit dir/calls.log"
+        self.service("install", audit_log=log)
+        self.assertIn(f'"{self.registry}" "--audit-log" "{log}"', self.unit.read_text())
 
     def test_wrapper_and_checkout_ownership(self):
         launcher = self.root / "run wrapper"

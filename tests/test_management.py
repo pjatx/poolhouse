@@ -183,12 +183,49 @@ class TestRegistry(unittest.TestCase):
             check({"service": "poolhouse", "servers": up}, {"docs": {}, "more": {}}), 2
         )
 
+    def test_audit_log_option_reaches_serve_and_install(self):
+        registry = self.home / "servers.json"
+        registry.write_text(self.example.read_text())
+        received = []
+
+        async def serve(entries, *, authority, instance, audit_log=None):
+            received.append(audit_log)
+
+        def main(*argv):
+            with patch.object(sys, "argv", ["poolhouse", *argv]):
+                management.main(poolhouse.validate, serve, poolhouse.AUTHORITY)
+
+        with (
+            patch.dict(os.environ, {"HOME": str(self.home)}),
+            patch.object(Path, "home", return_value=self.home),
+            patch.object(management, "check_port"),
+            patch.object(management, "service") as service,
+        ):
+            main("serve", str(registry))
+            main("serve", str(registry), "--audit-log", "~/audit/calls.log")
+            self.assertEqual(received, [None, self.home.resolve() / "audit/calls.log"])
+            log = self.home.resolve() / "pilot.log"
+            main("--instance", "pilot", "--port", "18888", "serve", str(registry), "--audit-log", str(log))
+            self.assertEqual(received[-1], log)
+            wrapper = self.home / "wrapper"
+            wrapper.touch(mode=0o700)
+            for creator in [management.make_unit, management.make_agent]:
+                config = creator(registry, None, wrapper, "pilot", 18888, log)
+                for flag in ("--instance", "pilot", "--port", "18888", "--audit-log", str(log)):
+                    self.assertIn(flag, str(config))
+            self.path.parent.mkdir(parents=True)
+            self.path.write_text(self.example.read_text())
+            env = self.home / "service.env"
+            main("install", "--env-file", str(env), "--audit-log", "~/calls.log")
+            args = service.call_args.args[0]
+            self.assertEqual(args.audit_log, self.home.resolve() / "calls.log")
+
     @unittest.skipUnless(sys.platform == "darwin", "macOS login agent")
     def test_launch_agent_lifecycle(self):
         env = self.home / "service.env"
         env.write_text("")
         env.chmod(0o600)
-        args = SimpleNamespace(env_file=env, wrapper=None)
+        args = SimpleNamespace(env_file=env, wrapper=None, audit_log=None)
         label = management.LABEL
         domain = f"gui/{os.getuid()}"
         plist = self.home / "Library/LaunchAgents" / (label + ".plist")
@@ -254,7 +291,7 @@ class TestRecovery(unittest.IsolatedAsyncioTestCase):
             await finish.wait()
 
         old = poolhouse.Child(SimpleNamespace(handle_request=hold))
-        route = poolhouse.Route([b"test"], child=old)
+        route = poolhouse.Route({"test": b"test"}, child=old)
         app = poolhouse.make_app({"/servers/docs/mcp": route}, "rev")
         scope = {
             "type": "http", "method": "POST", "path": "/servers/docs/mcp",
@@ -439,7 +476,9 @@ class TestReadiness(unittest.IsolatedAsyncioTestCase):
             "files": ("down", 3),
         }
         routes = {
-            f"/servers/{name}/mcp": poolhouse.Route([b"x"], state=state, restarts=count)
+            f"/servers/{name}/mcp": poolhouse.Route(
+                {"builder": b"x"}, state=state, restarts=count
+            )
             for name, (state, count) in states.items()
         }
         servers = {
@@ -578,7 +617,8 @@ class TestReadiness(unittest.IsolatedAsyncioTestCase):
     async def test_pending_registry_change_keeps_live_readiness(self):
         live = {"docs": self.float_entry()}
         saved = {"docs": self.float_entry(args=["-c", "pass"])}
-        routes = {"/servers/docs/mcp": poolhouse.Route([b"x"], state="up")}
+        route = poolhouse.Route({"builder": b"x"}, state="up")
+        routes = {"/servers/docs/mcp": route}
         async with client(poolhouse.make_app(routes, management.revision(live))) as http:
             ready, health = await self.probe(http)
         self.assertEqual(ready.status_code, 200)
@@ -790,7 +830,7 @@ class TestInstances(unittest.TestCase):
                     self.assertEqual(self.cli(*argv)[0], 0)
                     check.assert_called_with(address)
                     self.serve.assert_awaited_once_with(
-                        entries, authority=address, instance=instance
+                        entries, authority=address, instance=instance, audit_log=None
                     )
         self.write(management.registry_path("serve"))
         code, output = self.cli("--port", port, "--instance", "serve", "list")
