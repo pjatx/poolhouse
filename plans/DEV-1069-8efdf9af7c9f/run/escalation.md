@@ -1,14 +1,14 @@
 # Unattended run escalation
 
-Reason: severe finding open after two fix rounds; END
+Reason: review launch limit: two launches failed before a verdict
 
-Private artifact root: /Users/homemini/.hermes/shipper/runs/DEV-1069/helper.11
+Private artifact root: /Users/homemini/.hermes/shipper/runs/DEV-1069/helper.14
 
 ## Open severe findings
 
 ### run
 
-- dispatches/0008.json: critical 1, findings 1
+- carried epoch 11 dispatches/0008.json: critical 1, findings 1
 - review artifact: reviews/integration-0004-reverify-2.json
 - source report: /Users/homemini/.hermes/shipper/runs/DEV-1069/attempts/0004/output/reviews/integration-0004-reverify-2.md
 
