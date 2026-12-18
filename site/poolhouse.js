@@ -956,13 +956,17 @@
       }, 1800),
     );
     if (!copyStatus) return;
+    // Empty the region first so a repeated identical result is announced again.
     clearTimeout(statusTimer);
-    copyStatus.textContent = ok
-      ? "Copied to clipboard."
-      : "Copy failed. The code is selected: press Ctrl-C or Command-C to copy it.";
+    copyStatus.textContent = "";
     statusTimer = setTimeout(() => {
-      copyStatus.textContent = "";
-    }, 1800);
+      copyStatus.textContent = ok
+        ? "Copied to clipboard."
+        : "Copy failed. The code is selected: press Ctrl-C or Command-C to copy it.";
+      statusTimer = setTimeout(() => {
+        copyStatus.textContent = "";
+      }, 1800);
+    }, 100);
   }
   function showSetup() {
     const first = guide.querySelector("details");
