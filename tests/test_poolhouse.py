@@ -580,10 +580,21 @@ class TestAuditFile(unittest.TestCase):
         audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
         self.write(audit, 0, 1)
         self.short_write_without_rollback(audit, 1)
-        self.assertIsNotNone(audit.repair)
-        self.write(audit, 2, 3)
-        self.assertIsNone(audit.repair)
         self.assertEqual(audit.failures, 1)
+        self.assertFalse(self.log.read_bytes().endswith(b"\n"))
+        self.write(audit, 2, 3)
+        self.assertEqual(audit.failures, 1)
+        lines = self.log.read_text().splitlines()
+        self.assertEqual([json.loads(line)["tool"] for line in lines], ["0", "2"])
+
+    def test_fresh_log_repairs_fragment_after_restart(self):
+        audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
+        self.write(audit, 0, 1)
+        self.short_write_without_rollback(audit, 1)
+        self.assertEqual(audit.failures, 1)
+        restarted = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
+        self.write(restarted, 2, 3)
+        self.assertEqual(restarted.failures, 0)
         lines = self.log.read_text().splitlines()
         self.assertEqual([json.loads(line)["tool"] for line in lines], ["0", "2"])
 
@@ -591,7 +602,7 @@ class TestAuditFile(unittest.TestCase):
         audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
         self.write(audit, 0, 1)
         self.short_write_without_rollback(audit, 1)
-        self.assertIsNotNone(audit.repair)
+        self.assertEqual(audit.failures, 1)
         replacement = self.log.parent / "replacement"
         records = [
             {"time": "2026-01-01T00:00:00Z", "tool": "a", "outcome": "success"},
@@ -602,7 +613,6 @@ class TestAuditFile(unittest.TestCase):
             handle.writelines(json.dumps(r) + "\n" for r in records)
         os.replace(replacement, self.log)
         self.write(audit, 2, 3)
-        self.assertIsNone(audit.repair)
         self.assertEqual(audit.failures, 1)
         lines = self.log.read_text().splitlines()
         parsed = [json.loads(line) for line in lines]
@@ -621,10 +631,9 @@ class TestAuditFile(unittest.TestCase):
         ):
             self.write(audit, 2, 3)
         self.assertEqual(audit.failures, 2)
-        self.assertIsNotNone(audit.repair)
         self.assertNotIn(b'"2"', self.log.read_bytes())
+        self.assertFalse(self.log.read_bytes().endswith(b"\n"))
         self.write(audit, 3, 4)
-        self.assertIsNone(audit.repair)
         self.assertEqual(audit.failures, 2)
         lines = self.log.read_text().splitlines()
         self.assertEqual([json.loads(line)["tool"] for line in lines], ["0", "3"])
@@ -672,6 +681,23 @@ class TestAuditFile(unittest.TestCase):
         self.assertEqual(
             (moved / "calls.log").read_text().count("\n"), 1, "rotated in place"
         )
+
+    def test_replaced_directory_is_tidied(self):
+        audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
+        self.write(audit, 0, 1)
+        self.log.parent.rename(self.root / "moved")
+        self.log.parent.mkdir(mode=0o700)
+        wide, large = Path(f"{self.log}.1"), Path(f"{self.log}.2")
+        wide.write_text("{}\n")
+        wide.chmod(0o644)
+        large.write_bytes(b"x" * 1000)
+        large.chmod(0o600)
+        self.write(audit, 1, 2)
+        self.assertEqual(audit.failures, 0)
+        self.assertEqual(wide.stat().st_mode & 0o777, 0o600)
+        self.assertFalse(large.exists())
+        lines = self.log.read_text().splitlines()
+        self.assertEqual([json.loads(line)["tool"] for line in lines], ["1"])
 
     def test_setup_failure_closes_descriptor(self):
         audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)

@@ -170,7 +170,7 @@ class AuditLog:
         self.names = [base, *(f"{base}.{n}" for n in range(1, backups + 1))]
         self.failures = 0
         self.untidy = True
-        self.repair = None
+        self.seen = None
 
     def directory(self):
         """Open the log's directory once so later steps can't be redirected."""
@@ -184,20 +184,26 @@ class AuditLog:
         except BaseException:
             os.close(fd)
             raise
-        return fd
+        return fd, (info.st_dev, info.st_ino)
 
     def open(self, directory):
-        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+        """Open the active file, trimming an incomplete last line."""
+        flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
         fd = os.open(self.names[0], flags, 0o600, dir_fd=directory)
         try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode):
                 raise OSError("Not a regular file")
             os.fchmod(fd, 0o600)
+            size = info.st_size
+            if size and os.pread(fd, 1, size - 1) != b"\n":
+                # A failed write left a fragment, perhaps before a restart.
+                size = os.pread(fd, size, 0).rfind(b"\n") + 1
+                os.ftruncate(fd, size)
         except BaseException:
             os.close(fd)
             raise
-        return fd, info.st_size, (info.st_dev, info.st_ino)
+        return fd, size
 
     def rotate(self, directory):
         self.untidy = True
@@ -241,31 +247,23 @@ class AuditLog:
             if len(line) > self.max_bytes:
                 raise OSError("Record too long")
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            directory = self.directory()
+            directory, identity = self.directory()
+            if identity != self.seen:
+                # A replaced directory may hold backups that were never tidied.
+                self.seen = identity
+                self.untidy = True
             fd = None
             try:
-                fd, size, identity = self.open(directory)
-                if self.repair is not None:
-                    # An earlier short write could not be rolled back. If the
-                    # active file has since been replaced, the fragment is gone.
-                    repaired, offset = self.repair
-                    if identity == repaired and size > offset:
-                        os.ftruncate(fd, offset)
-                        size = offset
-                    self.repair = None
+                fd, size = self.open(directory)
                 if size and size + len(line) > self.max_bytes:
                     os.close(fd)
                     fd = None
                     self.rotate(directory)
-                    fd, size, identity = self.open(directory)
+                    fd, size = self.open(directory)
                 if self.untidy:
                     self.tidy(directory)
                 if os.write(fd, line) != len(line):
-                    try:
-                        os.ftruncate(fd, size)
-                    except OSError:
-                        self.repair = (identity, size)
-                        raise
+                    os.ftruncate(fd, size)
                     raise OSError("Short write")
             finally:
                 try:
