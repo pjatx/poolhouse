@@ -926,6 +926,7 @@
   const guide = document.querySelector("#guide");
   const copyTimers = new Map();
   const copyStatus = document.querySelector("#copyStatus");
+  let statusTimer;
   async function copyCode(button) {
     const pre = button.closest(".codebox").querySelector("pre");
     let ok = false;
@@ -947,17 +948,21 @@
       if (ok) sel.removeAllRanges();
     }
     button.textContent = ok ? "Copied" : "Select & copy";
-    copyStatus.textContent = ok
-      ? "Copied to clipboard."
-      : "Copy failed. The code is selected: press Ctrl-C or Command-C to copy it.";
     clearTimeout(copyTimers.get(button));
     copyTimers.set(
       button,
       setTimeout(() => {
         button.textContent = "Copy";
-        copyStatus.textContent = "";
       }, 1800),
     );
+    if (!copyStatus) return;
+    clearTimeout(statusTimer);
+    copyStatus.textContent = ok
+      ? "Copied to clipboard."
+      : "Copy failed. The code is selected: press Ctrl-C or Command-C to copy it.";
+    statusTimer = setTimeout(() => {
+      copyStatus.textContent = "";
+    }, 1800);
   }
   function showSetup() {
     const first = guide.querySelector("details");
