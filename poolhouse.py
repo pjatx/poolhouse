@@ -198,9 +198,10 @@ class AuditLog:
         failure = None
         for name in self.names[1:]:
             try:
-                if not os.path.lexists(name):
+                try:
+                    info = os.lstat(name)
+                except FileNotFoundError:
                     continue
-                info = os.lstat(name)
                 if not stat.S_ISREG(info.st_mode) or info.st_size > self.max_bytes:
                     os.unlink(name)
                 elif stat.S_IMODE(info.st_mode) != 0o600:

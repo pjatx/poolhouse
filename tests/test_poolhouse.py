@@ -5,10 +5,11 @@ import json
 import os
 import secrets
 import socket
+import stat
 import sys
 import tempfile
 import unittest
-from contextlib import asynccontextmanager, redirect_stderr
+from contextlib import asynccontextmanager, redirect_stderr, suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -528,3 +529,69 @@ class TestAuditFile(unittest.TestCase):
         self.assertFalse(Path(f"{self.log}.2").exists())
         self.assertEqual(len(read_records(self.log)), 4)
         self.assertEqual(audit.failures, 0)
+
+    def record_fixed(self, audit):
+        audit.record(
+            client="builder",
+            route="tools",
+            tool="ok",
+            elapsed_ms=0,
+            outcome="success",
+        )
+
+    def record_with_backup_lookup_error(self, audit):
+        moved, real, injected = Path(f"{self.log}.2"), os.lstat, []
+
+        def fail_once(name, *args, **kwargs):
+            if Path(name) == moved and not injected:
+                injected.append(name)
+                raise OSError(errno.EIO, "transient metadata failure")
+            return real(name, *args, **kwargs)
+
+        with (
+            patch.object(poolhouse.os, "lstat", side_effect=fail_once),
+            redirect_stderr(io.StringIO()) as stderr,
+        ):
+            self.record_fixed(audit)
+        self.assertEqual(len(injected), 1)
+        self.assertEqual(audit.failures, 1)
+        self.assertTrue(audit.untidy)
+        warning = stderr.getvalue()
+        self.assertEqual(
+            warning, "Poolhouse: audit log write failed; calls continue unrecorded.\n"
+        )
+        for data in ("builder", "tools", "ok", "success"):
+            self.assertNotIn(data, warning)
+        self.record_fixed(audit)
+        self.assertFalse(audit.untidy)
+        self.assertEqual(audit.failures, 1)
+        for name in audit.names:
+            with suppress(FileNotFoundError):
+                info = os.lstat(name)
+                self.assertTrue(stat.S_ISREG(info.st_mode), name)
+                self.assertLessEqual(info.st_size, audit.max_bytes, name)
+                self.assertEqual(stat.S_IMODE(info.st_mode), 0o600, name)
+        lines = self.log.read_text().splitlines()
+        self.assertEqual([json.loads(line)["tool"] for line in lines], ["ok"])
+
+    def test_backup_lookup_error_retries_oversized_backup(self):
+        prior = poolhouse.AuditLog(self.log, max_bytes=1000)
+        for _ in range(11):
+            self.record_fixed(prior)
+        self.assertEqual(Path(f"{self.log}.1").stat().st_size, 1000)
+        self.assertEqual(self.log.stat().st_size, 375)
+        self.assertFalse(Path(f"{self.log}.2").exists())
+        audit = poolhouse.AuditLog(self.log, max_bytes=400)
+        self.record_with_backup_lookup_error(audit)
+        self.assertFalse(Path(f"{self.log}.2").exists())
+
+    def test_backup_lookup_error_retries_wide_backup(self):
+        audit = poolhouse.AuditLog(self.log, max_bytes=400)
+        for _ in range(6):
+            self.record_fixed(audit)
+        wide = Path(f"{self.log}.1")
+        self.assertEqual(wide.stat().st_size, 375)
+        self.assertEqual(self.log.stat().st_size, 375)
+        wide.chmod(0o644)
+        self.record_with_backup_lookup_error(audit)
+        self.assertEqual(Path(f"{self.log}.2").stat().st_size, 375)
