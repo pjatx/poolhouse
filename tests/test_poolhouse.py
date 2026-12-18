@@ -595,3 +595,69 @@ class TestAuditFile(unittest.TestCase):
         wide.chmod(0o644)
         self.record_with_backup_lookup_error(audit)
         self.assertEqual(Path(f"{self.log}.2").stat().st_size, 375)
+
+    def generations(self):
+        kept = {}
+        for suffix in ("", ".1", ".2"):
+            with suppress(FileNotFoundError):
+                lines = Path(f"{self.log}{suffix}").read_text().splitlines()
+                kept[suffix] = [json.loads(line)["tool"] for line in lines]
+        return kept
+
+    def rotate_with_lookup_error(self, suffix):
+        audit = poolhouse.AuditLog(self.log, max_bytes=400, backups=2)
+        self.write(audit, 0, 9)
+        before = {"": ["6", "7", "8"], ".1": ["3", "4", "5"], ".2": ["0", "1", "2"]}
+        self.assertEqual(self.generations(), before)
+        target, real, injected = Path(f"{self.log}{suffix}"), os.lstat, []
+
+        def rotating():
+            frame = sys._getframe(2)
+            while frame:
+                if frame.f_code is poolhouse.AuditLog.rotate.__code__:
+                    return True
+                frame = frame.f_back
+            return False
+
+        def fail_once(name, *args, **kwargs):
+            if Path(name) == target and not injected and rotating():
+                injected.append(name)
+                raise OSError(errno.EIO, "transient metadata failure")
+            return real(name, *args, **kwargs)
+
+        with (
+            patch.object(poolhouse.os, "lstat", side_effect=fail_once),
+            redirect_stderr(io.StringIO()) as stderr,
+        ):
+            self.write(audit, 9, 10)
+        self.assertEqual(len(injected), 1)
+        self.assertEqual(audit.failures, 1)
+        self.assertTrue(audit.untidy)
+        warning = stderr.getvalue()
+        self.assertEqual(
+            warning, "Poolhouse: audit log write failed; calls continue unrecorded.\n"
+        )
+        for data in ("builder", '"r"', "9", "success"):
+            self.assertNotIn(data, warning)
+        failed = self.generations()
+        self.write(audit, 10, 11)
+        self.assertEqual(audit.failures, 1)
+        self.assertFalse(audit.untidy)
+        after = {"": ["10"], ".1": ["6", "7", "8"], ".2": ["3", "4", "5"]}
+        self.assertEqual(self.generations(), after)
+        for name in audit.names:
+            info = os.lstat(name)
+            self.assertTrue(stat.S_ISREG(info.st_mode), name)
+            self.assertLessEqual(info.st_size, audit.max_bytes, name)
+            self.assertEqual(stat.S_IMODE(info.st_mode), 0o600, name)
+        return failed
+
+    def test_active_lookup_error_during_rotation_keeps_records(self):
+        # Rotation moved .1 to .2, dropping the oldest copy as usual, then stopped.
+        failed = self.rotate_with_lookup_error("")
+        self.assertEqual(failed, {"": ["6", "7", "8"], ".2": ["3", "4", "5"]})
+
+    def test_backup_lookup_error_during_rotation_keeps_records(self):
+        failed = self.rotate_with_lookup_error(".1")
+        before = {"": ["6", "7", "8"], ".1": ["3", "4", "5"], ".2": ["0", "1", "2"]}
+        self.assertEqual(failed, before)

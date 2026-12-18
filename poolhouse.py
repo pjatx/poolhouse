@@ -186,8 +186,11 @@ class AuditLog:
     def rotate(self):
         self.untidy = True
         for older, newer in reversed(list(pairwise(self.names))):
-            if os.path.lexists(older):
-                os.replace(older, newer)
+            try:
+                os.lstat(older)
+            except FileNotFoundError:
+                continue
+            os.replace(older, newer)
 
     def tidy(self):
         """Keep every backup a private regular file within the size limit.
