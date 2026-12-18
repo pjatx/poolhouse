@@ -207,10 +207,12 @@ class TestProfiles(unittest.TestCase):
         servers = {
             "docs": route({"editor": "docs", "hermes-work": "reference"}),
             "wiki": route(["hermes-work"]),
+            "vault": route(["codex-ci"]),
         }
         env = {
             "POOLHOUSE_EDITOR": secrets.token_hex(32),
             "POOLHOUSE_HERMES_WORK": secrets.token_hex(32),
+            "POOLHOUSE_CODEX_CI": secrets.token_hex(32),
         }
         plans = poolhouse.prepare(servers, env)
         grants = {path: set(grants) for path, (_, grants) in plans.items()}
@@ -218,10 +220,15 @@ class TestProfiles(unittest.TestCase):
         self.assertEqual(
             grants,
             {
-                "/servers/docs/mcp": set(bearer.values()),
+                "/servers/docs/mcp": {
+                    bearer["POOLHOUSE_EDITOR"],
+                    bearer["POOLHOUSE_HERMES_WORK"],
+                },
                 "/servers/wiki/mcp": {bearer["POOLHOUSE_HERMES_WORK"]},
+                "/servers/vault/mcp": {bearer["POOLHOUSE_CODEX_CI"]},
             },
         )
+        self.assertNotIn(bearer["POOLHOUSE_CODEX_CI"], grants["/servers/docs/mcp"])
         for environ in (
             {"POOLHOUSE_EDITOR": env["POOLHOUSE_EDITOR"]},
             dict(env, POOLHOUSE_HERMES_WORK=env["POOLHOUSE_EDITOR"]),
@@ -231,15 +238,16 @@ class TestProfiles(unittest.TestCase):
                 with self.assertRaises(ValueError) as caught:
                     poolhouse.prepare(servers, environ)
                 message = str(caught.exception)
-                self.assertTrue(
-                    "POOLHOUSE_EDITOR" in message or "POOLHOUSE_HERMES_WORK" in message
-                )
+                self.assertTrue(any(name in message for name in env))
                 for value in environ.values():
                     self.assertNotIn(value, message)
         blocked = {}
         environ = {"POOLHOUSE_EDITOR": env["POOLHOUSE_EDITOR"]}
         plans = poolhouse.prepare(servers, environ, blocked=blocked)
-        self.assertEqual(set(blocked), {"/servers/docs/mcp", "/servers/wiki/mcp"})
+        self.assertEqual(
+            set(blocked),
+            {"/servers/docs/mcp", "/servers/wiki/mcp", "/servers/vault/mcp"},
+        )
         self.assertEqual(
             blocked["/servers/docs/mcp"].grants, [bearer["POOLHOUSE_EDITOR"]]
         )
@@ -272,10 +280,12 @@ class TestSharedAliases(unittest.IsolatedAsyncioTestCase):
         servers = {
             "poolside": dict(child, clients={"builder": "pool", "hermes-work": "deck"}),
             "private": dict(child, clients=["builder"]),
+            "solo": dict(child, clients=["reviewer"]),
         }
         env = {
             "POOLHOUSE_BUILDER": secrets.token_hex(32),
             "POOLHOUSE_HERMES_WORK": secrets.token_hex(32),
+            "POOLHOUSE_REVIEWER": secrets.token_hex(32),
         }
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -286,6 +296,9 @@ class TestSharedAliases(unittest.IsolatedAsyncioTestCase):
             hermes = hermes["mcp_servers"]
             self.assertEqual(set(builder), {"pool", "private"})
             self.assertEqual(set(hermes), {"deck"})
+            outsider = json.loads(onboarding.render(servers, "reviewer", addr))
+            outsider = outsider["mcpServers"]
+            self.assertEqual(set(outsider), {"solo"})
             self.assertEqual(builder["pool"]["url"], hermes["deck"]["url"])
 
             def credentials(entry):
@@ -322,13 +335,21 @@ class TestSharedAliases(unittest.IsolatedAsyncioTestCase):
                             self.assertNotEqual(a, os.getpid())
                             own = await call(*credentials(builder["private"]), "own")
                             self.assertNotEqual(own, a)
+                            alone = await call(*credentials(outsider["solo"]), "solo")
+                            self.assertNotIn(alone, {a, own})
                             url = builder["private"]["url"]
                             _, token = credentials(hermes["deck"])
+                            _, outsider_token = credentials(outsider["solo"])
                             async with httpx.AsyncClient(trust_env=False) as http:
-                                reply = await http.post(
-                                    url, headers={"Authorization": f"Bearer {token}"}
-                                )
-                                self.assertEqual(reply.status_code, 401)
+                                for target, bearer in (
+                                    (url, token),
+                                    (builder["pool"]["url"], outsider_token),
+                                ):
+                                    reply = await http.post(
+                                        target,
+                                        headers={"Authorization": f"Bearer {bearer}"},
+                                    )
+                                    self.assertEqual(reply.status_code, 401)
                     finally:
                         server.should_exit = True
                         await task
