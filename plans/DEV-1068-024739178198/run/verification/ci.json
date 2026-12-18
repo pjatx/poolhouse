@@ -1,1 +1,11 @@
-{"schema_version":1,"run_id":"DEV-1068-8eb2d1fc-ce02-4a23-82df-024739178198","attempt_id":"0001","head_sha":"46fcd6560efaa5827ab3360eb384e95c4076e3e1","kind":"verification","scope":"ci","verdict":"PASS","cycle":1,"details":"ship-it-run.sh ci-wait 4 returned passed on 46fcd6560efaa5827ab3360eb384e95c4076e3e1. GitHub Actions run 50137455889 (CI/ci) succeeded on this head: unittest discovery ran 48 tests OK including TestEndToEnd.test_short_run, then demo.py printed the shared-PID result."}
+{
+  "schema_version": 1,
+  "run_id": "DEV-1068-77b599a1-441f-40c4-a3f7-6df058ec53f4",
+  "attempt_id": "0002",
+  "head_sha": "3c187e6a8b50819473be47a9c4a9a5ce8619eda5",
+  "kind": "verification",
+  "scope": "ci",
+  "verdict": "PASS",
+  "cycle": 1,
+  "summary": "ship-it-run.sh ci-wait 4 returned passed on 3c187e6; GitHub Actions run 50293828140 (CI) succeeded: Ran 49 tests OK (skipped=1), including test_short_run (end-to-end), test_resource_verdicts_skip_trials_without_workload and test_gateway_start_excludes_port_probe. Local: python -m unittest tests.test_benchmark ran 25 tests OK (e2e skipped locally: port 18790 held by an unrelated gateway)."
+}
