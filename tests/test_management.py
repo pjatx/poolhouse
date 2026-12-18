@@ -692,6 +692,23 @@ class TestInstances(unittest.TestCase):
             str(self.registry),
         ]
 
+    def test_foreground_fallback_preserves_selection(self):
+        for platform in ("linux", "unsupported"):
+            for name, port, expected in (
+                (None, None, "./poolhouse serve"),
+                ("b", 18791, "./poolhouse --instance b --port 18791 serve"),
+            ):
+                args = SimpleNamespace(action="install", instance=name, port=port)
+                with (
+                    self.subTest(platform=platform, name=name),
+                    patch.object(sys, "platform", platform),
+                    patch.object(management, "check_port"),
+                    patch.object(management, "systemctl", side_effect=management.SystemctlUnavailable),
+                    self.assertRaises(ValueError) as error,
+                ):
+                    management.service(args, self.registry, "127.0.0.1:18790")
+                self.assertIn(expected, str(error.exception))
+
     def test_default_selection_is_unchanged(self):
         self.assertEqual(management.label(None), "wtf.poolhouse.gateway")
         self.assertEqual(management.unit(None), "poolhouse.service")
@@ -984,7 +1001,10 @@ class TestInstanceServices(unittest.TestCase):
         )
         self.calls = []
         self.loaded = set()
-        self.ports = {"a": free_port(), "b": free_port()}
+        with socket.socket() as first, socket.socket() as second:
+            first.bind(("127.0.0.1", 0))
+            second.bind(("127.0.0.1", 0))
+            self.ports = {"a": first.getsockname()[1], "b": second.getsockname()[1]}
         for name in self.ports:
             write_registry(management.registry_path(name))
 

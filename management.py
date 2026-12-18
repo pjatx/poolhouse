@@ -390,15 +390,17 @@ WantedBy=default.target
 """
 
 
+class SystemctlUnavailable(ValueError):
+    pass
+
+
 def systemctl(*args):
     try:
         result = subprocess.run(
             ["systemctl", "--user", *args], capture_output=True, text=True, check=False
         )
     except FileNotFoundError as exc:
-        raise ValueError(
-            "systemctl unavailable. Use ./poolhouse serve instead."
-        ) from exc
+        raise SystemctlUnavailable("systemctl unavailable") from exc
     if result.returncode:
         name = next((a for a in args if a.endswith(".service")), UNIT)
         raise ValueError(
@@ -518,13 +520,17 @@ def check_fragment(path, name=UNIT):
 
 
 def service(args, registry, authority):
+    instance = getattr(args, "instance", None)
+    command = prefix(instance, getattr(args, "port", None))
     if sys.platform == "linux":
-        return linux_service(args, registry, authority)
+        try:
+            return linux_service(args, registry, authority)
+        except SystemctlUnavailable as exc:
+            raise ValueError(f"{exc}. Use {command} serve instead.") from exc
     if sys.platform != "darwin":
         raise ValueError(
-            "Automatic startup requires macOS or Linux with systemd. Use ./poolhouse serve instead."
+            f"Automatic startup requires macOS or Linux with systemd. Use {command} serve instead."
         )
-    instance = getattr(args, "instance", None)
     name = label(instance)
     plist = Path.home() / "Library/LaunchAgents" / (name + ".plist")
     domain = f"gui/{os.getuid()}"
