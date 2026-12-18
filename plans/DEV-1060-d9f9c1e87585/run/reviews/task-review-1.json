@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1060-5591b008-5ad0-4419-bb7f-d9f9c1e87585",
+  "attempt_id": "0001",
+  "head_sha": "6ce6a9f1550119dfebaeb9208fb212fe83873157",
+  "kind": "review",
+  "scope": "task:poolhouse-czi",
+  "verdict": "FAIL",
+  "cycle": 1,
+  "reviewer": "openai codex gpt-6.2-sol high",
+  "findings": 1,
+  "critical": 0,
+  "source": "reviews/task-review-1.md",
+  "finding_titles": [
+    "Shared alias-map route has no denied-profile integration case"
+  ],
+  "finding_severities": [
+    {
+      "title": "Shared alias-map route has no denied-profile integration case",
+      "severity": "normal"
+    }
+  ]
+}

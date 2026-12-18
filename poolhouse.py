@@ -21,7 +21,7 @@ from mcp_proxy.proxy_server import create_proxy_server
 from starlette.datastructures import Headers
 from starlette.responses import JSONResponse, Response
 
-from management import main, revision
+from management import NAME, aliases, main, pass_name, revision
 
 HOST = "127.0.0.1"
 PORT = 18790
@@ -31,22 +31,32 @@ AUTHORITY = f"{HOST}:{PORT}"
 def validate(servers):
     if not isinstance(servers, dict) or not servers:
         raise ValueError("Expected at least one named server")
+    routes = {}
+    passes = {}
     for name, entry in servers.items():
-        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,62}", name):
+        if not re.fullmatch(NAME, name):
             raise ValueError("Use lowercase server names")
         allowed = {"command", "args", "env", "clients"}
         if not isinstance(entry, dict) or entry.keys() - allowed:
             raise ValueError(f"Invalid fields for {name}")
         if not isinstance(entry.get("command"), str) or not entry["command"]:
             raise ValueError(f"Missing command for {name}")
+        clients = entry.get("clients", [])
         for key in ("args", "env", "clients"):
             values = entry.get(key, [])
-            if not isinstance(values, list) or not all(
+            if key == "clients" and isinstance(values, dict):
+                # A map names the alias each profile uses for this server.
+                if not all(
+                    isinstance(a, str) and re.fullmatch(NAME, a)
+                    for a in values.values()
+                ):
+                    raise ValueError(f"Use lowercase aliases for {name}")
+            elif not isinstance(values, list) or not all(
                 isinstance(v, str) for v in values
             ):
                 raise ValueError(f"Expected a list of strings for {name}.{key}")
-        if not entry.get("clients") or not all(
-            re.fullmatch(r"[a-z][a-z0-9_]{0,62}", c) for c in entry["clients"]
+        if not clients or not all(
+            isinstance(c, str) and re.fullmatch(NAME, c) for c in clients
         ):
             raise ValueError(f"List at least one lowercase client for {name}")
         for key in entry.get("env", []):
@@ -54,6 +64,14 @@ def validate(servers):
                 "POOLHOUSE_"
             ):
                 raise ValueError(f"Invalid or reserved environment name for {name}")
+        for profile, alias in aliases(name, entry).items():
+            if routes.setdefault((profile, alias), name) != name:
+                raise ValueError(
+                    f"Profile {profile} uses the alias {alias} for more than one server"
+                )
+            key = pass_name(profile)
+            if passes.setdefault(key, profile) != profile:
+                raise ValueError(f"Two profiles share the pass name {key}. Rename one.")
 
 
 def prepare(servers, environ, *, blocked=None):
@@ -62,8 +80,7 @@ def prepare(servers, environ, *, blocked=None):
     tokens = {}
     invalid = set()
     for caller in sorted(callers):
-        key = f"POOLHOUSE_{caller.upper()}"
-        value = environ.get(key, "")
+        value = environ.get(pass_name(caller), "")
         if not re.fullmatch(r"[0-9a-f]{64}", value):
             invalid.add(caller)
         tokens[caller] = value
@@ -74,15 +91,13 @@ def prepare(servers, environ, *, blocked=None):
     )
     if invalid and blocked is None:
         raise ValueError(
-            f"Set POOLHOUSE_{min(invalid).upper()} to a distinct random 32-byte token in lowercase hex"
+            f"Set {pass_name(min(invalid))} to a distinct random 32-byte token in lowercase hex"
         )
 
     plans = {}
     for name, entry in servers.items():
         missing = [key for key in entry.get("env", []) if not environ.get(key)]
-        missing.extend(
-            "POOLHOUSE_" + c.upper() for c in entry["clients"] if c in invalid
-        )
+        missing.extend(pass_name(c) for c in entry["clients"] if c in invalid)
         grants = [
             f"Bearer {tokens[c]}".encode("ascii")
             for c in entry["clients"]

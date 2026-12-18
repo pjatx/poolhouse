@@ -158,3 +158,133 @@ class TestInit(unittest.TestCase):
                 poolhouse.validate,
             )
         self.assertEqual(self.registry.read_bytes(), original)
+
+
+class TestProfiles(unittest.TestCase):
+    servers = {
+        "docs": {
+            "command": "npx",
+            "args": ["-y", "@example/docs"],
+            "clients": {"editor": "docs", "hermes-work": "reference", "codex-ci": "kb"},
+        },
+        "wiki": {"command": "wiki-mcp", "clients": ["hermes-work", "hermes-home"]},
+    }
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.registry = self.home / ".config/poolhouse/servers.json"
+        self.registry.parent.mkdir(parents=True)
+        self.registry.write_text(json.dumps(self.servers))
+        self.passes = {
+            management.pass_name(p): os.urandom(32).hex()
+            for p in ("editor", "hermes-work", "hermes-home", "codex-ci")
+        }
+
+    def cli(self, *args, answers=(), fail=False):
+        stream = io.StringIO()
+        with (
+            patch.object(Path, "home", return_value=self.home),
+            patch.dict(os.environ, dict(self.passes, HERMES_HOME="", CODEX_HOME="")),
+            patch("sys.argv", ["poolhouse", *args]),
+            patch("sys.stdin", io.StringIO("".join(a + "\n" for a in answers))),
+            redirect_stdout(stream),
+            redirect_stderr(stream),
+        ):
+            if fail:
+                with self.assertRaises(SystemExit) as caught:
+                    management.main(
+                        poolhouse.validate, poolhouse.serve, poolhouse.AUTHORITY
+                    )
+                self.assertEqual(caught.exception.code, 1)
+            else:
+                management.main(
+                    poolhouse.validate, poolhouse.serve, poolhouse.AUTHORITY
+                )
+        output = stream.getvalue()
+        for value in self.passes.values():
+            self.assertNotIn(value, output)
+        return output
+
+    def test_renders_aliases_per_profile(self):
+        url = f"http://{poolhouse.AUTHORITY}/servers/%s/mcp"
+        editor = json.loads(self.cli("config", "editor"))["mcpServers"]
+        self.assertEqual(
+            editor,
+            {
+                "docs": {
+                    "type": "http",
+                    "url": url % "docs",
+                    "headers": {"Authorization": "Bearer ${POOLHOUSE_EDITOR}"},
+                }
+            },
+        )
+        work = yaml.safe_load(self.cli("config", "hermes-work"))["mcp_servers"]
+        header = {"Authorization": "Bearer ${POOLHOUSE_HERMES_WORK}"}
+        self.assertEqual(
+            work,
+            {
+                "reference": {"url": url % "docs", "headers": header},
+                "wiki": {"url": url % "wiki", "headers": header},
+            },
+        )
+        home = yaml.safe_load(self.cli("config", "hermes-home"))["mcp_servers"]
+        self.assertEqual(list(home), ["wiki"])
+        ci = tomllib.loads(self.cli("config", "codex-ci"))["mcp_servers"]
+        self.assertEqual(
+            ci,
+            {"kb": {"url": url % "docs", "bearer_token_env_var": "POOLHOUSE_CODEX_CI"}},
+        )
+        toml = tomllib.loads(self.cli("config", "hermes-work", "--format", "toml"))
+        self.assertEqual(
+            toml["mcp_servers"]["reference"]["bearer_token_env_var"],
+            "POOLHOUSE_HERMES_WORK",
+        )
+        self.assertIn("mcpServers", self.cli("config", "codex-ci", "--format", "json"))
+        self.cli("config", "hermes", fail=True)
+
+    def test_list_shows_aliases(self):
+        output = self.cli("list")
+        self.assertIn(
+            "docs  editor, hermes-work as reference, codex-ci as kb  ", output
+        )
+        self.assertIn("wiki  hermes-work, hermes-home  ", output)
+
+    def test_rejections_name_only_variables(self):
+        for clients, expected in (
+            ({"hermes-work": "reference"}, "hermes-work"),
+            (["hermes_work"], "POOLHOUSE_HERMES_WORK"),
+        ):
+            with self.subTest(clients=clients):
+                servers = dict(self.servers, extra={"command": "x", "clients": clients})
+                self.registry.write_text(json.dumps(servers))
+                self.assertIn(expected, self.cli("list", fail=True))
+
+    def test_init_with_profile_source(self):
+        source = self.home / "work.yaml"
+        source.write_text("mcp_servers:\n  notes:\n    command: notes-mcp\n")
+        preview = self.cli(
+            "init", "--source", f"hermes-home={source}", answers=["1", "", "y"]
+        )
+        self.assertIn("1. notes (hermes-home)", preview)
+        self.assertIn("POOLHOUSE_HERMES_HOME   ./poolhouse config hermes-home", preview)
+        self.assertEqual(
+            management.load(self.registry)["notes"]["clients"], ["hermes-home"]
+        )
+
+    def test_init_checks_saved_profiles_before_preview(self):
+        source = self.home / "work.yaml"
+        source.write_text("mcp_servers:\n  reference:\n    command: ref-mcp\n")
+        before = self.registry.read_bytes()
+        for answers in (["1", "hermes-work", "y"], ["1", "hermes_home", "y"]):
+            with self.subTest(answers=answers):
+                output = self.cli(
+                    "init",
+                    "--source",
+                    f"hermes-work={source}",
+                    answers=answers,
+                    fail=True,
+                )
+                self.assertNotIn("Proposed registry additions", output)
+                self.assertEqual(self.registry.read_bytes(), before)

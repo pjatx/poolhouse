@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "run_id": "DEV-1060-5591b008-5ad0-4419-bb7f-d9f9c1e87585",
+  "attempt_id": "0001",
+  "head_sha": "63cb84b5543178d089aa7258dceedc647afa79cf",
+  "kind": "verification",
+  "cycle": 1,
+  "scope": "ci",
+  "verdict": "PASS",
+  "details": "ci-wait on PR #9 after gh pr ready: passed at head 63cb84b (CI workflow: locked unittest suite and demo)."
+}

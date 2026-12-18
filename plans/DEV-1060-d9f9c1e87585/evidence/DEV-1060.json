@@ -1,0 +1,1 @@
+{"v": 1, "ident": "DEV-1060", "kind": "other", "summary": "Profiles share one route under their own aliases with separate passes. JSON, TOML and YAML configs name only pass variables; two aliases reach one child, an ungranted profile gets 401, ambiguous aliases and colliding pass names are refused, legacy configs are unchanged.", "shots": [], "clip": null}

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-from management import ROOT, load
+from management import NAME, ROOT, aliases, load, pass_name
 
 
 def sources(specs):
@@ -24,12 +24,7 @@ def sources(specs):
     paths = {}
     for spec in specs:
         client, sep, value = spec.partition("=")
-        if (
-            not sep
-            or not value
-            or not re.fullmatch("[a-z][a-z0-9_]{0,62}", client)
-            or client in paths
-        ):
+        if not sep or not value or not re.fullmatch(NAME, client) or client in paths:
             raise ValueError("Use --source client=path once per lowercase client name")
         paths[client] = Path(value).expanduser()
     return paths
@@ -137,14 +132,16 @@ def discover(specs, existing, validate):
 
 def render(entries, client, authority, fmt=None):
     routes = {
-        name: f"http://{authority}/servers/{name}/mcp"
+        aliases(name, e)[client]: f"http://{authority}/servers/{name}/mcp"
         for name, e in entries.items()
         if client in e["clients"]
     }
     if not routes:
         raise ValueError("No servers for that client. See ./poolhouse list.")
-    fmt = fmt or {"codex": "toml", "hermes": "yaml"}.get(client, "json")
-    key = "POOLHOUSE_" + client.upper()
+    # A profile such as hermes-work takes the default of the client before the hyphen.
+    kind = client.partition("-")[0]
+    fmt = fmt or {"codex": "toml", "hermes": "yaml"}.get(kind, "json")
+    key = pass_name(client)
     if fmt == "toml":
         return "\n\n".join(
             f'[mcp_servers.{name}]\nurl = "{url}"\nbearer_token_env_var = "{key}"'
@@ -170,7 +167,7 @@ def instructions(entries):
         "Supply a different random 32-byte hex pass for each client to the gateway and the matching client."
     )
     for client in clients(entries):
-        print(f"  POOLHOUSE_{client.upper()}   ./poolhouse config {client}")
+        print(f"  {pass_name(client)}   ./poolhouse config {client}")
     required = sorted({k for e in entries.values() for k in e.get("env", [])})
     if required:
         print("Gateway environment also needs", ", ".join(required))
@@ -219,7 +216,8 @@ def choose(specs, existing, validate, authority):
                 or default
             )
             changes[name] = dict(entry, clients=list(dict.fromkeys(chosen)))
-        validate(changes)
+        # Check against saved profiles too, so collisions fail before the preview.
+        validate({**existing, **changes})
         print("Proposed registry additions")
         print(json.dumps(changes, indent=2))
         for client in clients(changes):
