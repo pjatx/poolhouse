@@ -789,9 +789,48 @@ bearer_token_env_var = "POOLHOUSE_TERMINAL"</pre>
                 <summary>04 &nbsp; Let it run in the background.</summary>
                 <p>
                   Optional. Stop the foreground gateway with Ctrl-C. Keep the
-                  checkout in place. Use your secret manager to put both passes
-                  in <code>~/.config/poolhouse/service.env</code>, one
-                  <code>NAME=value</code> per line.
+                  checkout in place. Prepare a private file before adding passes.
+                  Existing entries stay intact. Stop if this step fails. Both config
+                  directories must belong to you and prevent writes by other users.
+                </p>
+                <div class="codebox">
+                  <div class="codehead">
+                    <span>Prepare the private file</span
+                    ><button
+                      class="copytext"
+                      type="button"
+                      aria-label="Copy file preparation commands"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <pre tabindex="0">
+uv run --locked python - &lt;&lt;'PY'
+import os
+import stat
+from pathlib import Path
+
+folder = Path.home() / ".config" / "poolhouse"
+for directory in (folder.parent, folder):
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode &amp; 0o022:
+        raise SystemExit(f"Check ownership and permissions on {directory}")
+
+file = folder / "service.env"
+if not file.exists():
+    file.touch(mode=0o600, exist_ok=False)
+info = file.lstat()
+if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+    raise SystemExit(f"Expected a regular file owned only by you at {file}")
+file.chmod(0o600)
+PY</pre>
+                </div>
+                <p>
+                  Use your secret manager to add both passes to
+                  <code>~/.config/poolhouse/service.env</code>, one
+                  <code>NAME=value</code> per line. Keep the file at mode
+                  <code>600</code>. Then install the service.
                 </p>
                 <div class="codebox">
                   <div class="codehead">
@@ -805,7 +844,6 @@ bearer_token_env_var = "POOLHOUSE_TERMINAL"</pre>
                     </button>
                   </div>
                   <pre tabindex="0">
-chmod 600 ~/.config/poolhouse/service.env
 ./poolhouse install --env-file ~/.config/poolhouse/service.env
 ./poolhouse status</pre>
                 </div>

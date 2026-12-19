@@ -8,7 +8,7 @@ Open a second coding session and you might start a second copy of every local MC
 
 Poolhouse starts each local server once. Your agents connect to it over Streamable HTTP on the same machine. In that example, you run **three MCP servers and one gateway**. The difference in RAM depends on the servers.
 
-It works across sessions of the same client, different clients and overnight jobs. Configure the MCP client inside your editor, terminal or worktree manager. The app you use to organize sessions needs no plugin.
+It works across sessions of the same client, different clients and scheduled jobs. Configure the MCP client inside your editor, terminal or worktree manager. The app you use to organize sessions needs no plugin.
 
 ## Quick start
 
@@ -46,7 +46,10 @@ Poolhouse runs on the machine where your agents run. Use the foreground command 
 | See configured servers and client URLs | `./poolhouse list` |
 | Run with my current environment | `./poolhouse serve` |
 | Run in the background on macOS or Linux | [Install with launchd or systemd](OPERATIONS.md#install-a-background-service) |
-| Check live health | `./poolhouse status` |
+| Check [health and readiness](OPERATIONS.md#health-and-readiness) | `./poolhouse status` |
+| Keep different server names in each client | [Profiles and aliases](OPERATIONS.md#profiles-and-aliases) |
+| Adjust startup and call deadlines | [Server timeouts](OPERATIONS.md#give-a-slow-server-more-time) |
+| Log outcomes without request or response bodies | [Optional audit log](OPERATIONS.md#audit-log-optional) |
 | Remove a server | `./poolhouse remove context7` |
 | Apply registry changes to the user service | `./poolhouse restart` |
 | Run a second gateway on another port | [Run a second instance](OPERATIONS.md#run-a-second-instance) |

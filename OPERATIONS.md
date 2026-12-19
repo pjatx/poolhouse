@@ -57,10 +57,36 @@ Stop any foreground gateway first. Run the installer as the account that runs yo
 A background service needs its environment on every launch. Shell exports alone won't survive a reboot. Pick one of these options.
 
 - **Secret manager.** Provide an executable wrapper that supplies the environment using your manager and ends by running the supplied command with `exec "$@"`. Run `./poolhouse install --wrapper /absolute/path/to/your-wrapper`.
-- **Private environment file.** Use your existing secret manager to provision a file outside the checkout with one `NAME=value` entry per required variable. Keep the file readable only by you. Values already set in the service manager's own environment take precedence over the file, so keep the passes and upstream variables only in this file, or use a wrapper. Then run the following commands.
+- **Private environment file.** Prepare the file before adding any passes. This command preserves existing entries. It requires real directories owned by you with no group or other write access. If it fails, stop before adding passes.
 
 ```sh
-chmod 600 ~/.config/poolhouse/service.env
+uv run --locked python - <<'PY'
+import os
+import stat
+from pathlib import Path
+
+folder = Path.home() / ".config" / "poolhouse"
+for directory in (folder.parent, folder):
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise SystemExit(f"Check ownership and permissions on {directory}")
+
+file = folder / "service.env"
+if not file.exists():
+    file.touch(mode=0o600, exist_ok=False)
+info = file.lstat()
+if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+    raise SystemExit(f"Expected a regular file owned only by you at {file}")
+file.chmod(0o600)
+PY
+```
+
+Use your secret manager to fill in `~/.config/poolhouse/service.env` with one `NAME=value` per line. For the example above, add `POOLHOUSE_EDITOR` and `POOLHOUSE_TERMINAL`. Preserve any other entries and keep the file owned by you with mode `600`. Values set by the service manager take precedence. Keep each pass in one place.
+
+Once the file is ready, install the service and check it.
+
+```sh
 ./poolhouse install --env-file ~/.config/poolhouse/service.env
 ./poolhouse status
 ```
@@ -227,7 +253,7 @@ Poolhouse rejects other values when you add a file and when the gateway starts. 
 
 ## Health and readiness
 
-Two loopback-only endpoints report on the gateway. Both report only server names, states, restart counts and a registry fingerprint. Neither includes passes, environment values, commands or tool-call content. Other processes on the same machine can read them. Use this on a computer you trust. Poolhouse forwards tool requests only to a server allowed for the presented pass.
+Two loopback-only endpoints report on the gateway. Both report server names, states, restart counts and a registry fingerprint. A named gateway also reports its `instance`. Neither includes passes, environment values, commands or tool-call content. Other processes on the same machine can read them. Use this on a computer you trust. Poolhouse forwards tool requests only to a server allowed for the presented pass.
 
 - `GET /healthz` checks that the gateway is alive. It returns 200 whenever the gateway answers, whatever the state of its servers.
 
@@ -241,7 +267,7 @@ Two loopback-only endpoints report on the gateway. Both report only server names
   {"service": "poolhouse", "registry": "<sha256>", "ready": false, "unavailable": ["docs"], "servers": {"docs": {"state": "retrying", "restarts": 1}}}
   ```
 
-Both responses use `Cache-Control: no-store`. A request with an `Origin` header or a host other than `127.0.0.1:18790` gets 403, and a query string or a method other than GET gets 404.
+Both responses use `Cache-Control: no-store`. A request with an `Origin` header or a host other than the gateway’s configured loopback address and port (default `127.0.0.1:18790`) gets 403, and a query string or a method other than GET gets 404.
 
 | State | Server `state` | `/healthz` | `/readyz` | `status` exit |
 | --- | --- | --- | --- | --- |
