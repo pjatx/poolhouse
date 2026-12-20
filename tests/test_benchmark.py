@@ -286,6 +286,29 @@ class TestProcesses(unittest.TestCase):
         with patch.object(bench, "ps", side_effect=OSError("no ps")):
             self.assertEqual(bench.terminate(ownership), ([], []))
 
+    def test_slow_term_scan_preserves_kill_reserve(self):
+        owner = bench.Ownership(MARKER)
+        clock = [0.0]
+        def advance(dt):
+            clock[0] += dt
+        def scan(timeout):
+            if clock[0] >= 7:
+                return {} if kill.called else {(12, T): 1}
+            advance(timeout)
+            return {(12, T): 1}
+        def send(identity, sig, timeout):
+            if sig == signal.SIGKILL:
+                kill(identity, timeout)
+        with (
+            patch.object(bench.time, "monotonic", side_effect=lambda: clock[0]),
+            patch.object(bench.time, "sleep", side_effect=advance),
+            patch.object(owner, "scan", side_effect=scan),
+            patch.object(bench, "signal_identity", side_effect=send),
+            patch.object(bench.os, "kill") as kill,
+        ):
+            self.assertEqual(bench.terminate(owner), ([], []))
+        kill.assert_called_once_with((12, T), 3.0)
+
     def test_terminate_budget_covers_inspection(self):
         # Review item: include process inspection in the cleanup budget.
         ownership = bench.Ownership(MARKER)
@@ -626,6 +649,13 @@ class TestStatistics(unittest.TestCase):
         self.assertIsNone(result["relative_change"])
         self.assertEqual(result["verdict"], "regression")
 
+    def test_unregistered_launch_excludes_a_matching_barrier(self):
+        sample = trial("pooled", 5.0, 2, [1.0], [0.1])
+        sample["unregistered_launches"] = [("fixture", 42)]
+        for field in ("peak_rss_mib", "processes"):
+            self.assertIsNone(bench.metric(sample, field))
+        self.assertEqual(sample["peak_rss_mib"], 5.0)
+
     def test_resource_verdicts_skip_trials_without_workload(self):
         direct = [trial("direct", 100.0, 2, [1.0], [0.1]) for _ in range(2)]
         failed = [trial("pooled", 5.0, 1, [], []) for _ in range(2)]
@@ -846,10 +876,25 @@ def fixture_identities(tmpdir):
     }
 
 
-def reap_fixtures(tmpdir):
-    # signal_identity checks the start time first, so a reused pid is safe.
-    for identity in fixture_identities(tmpdir):
-        bench.signal_identity(identity, signal.SIGKILL)
+def reap_fixtures(tmpdir, end):
+    identities = fixture_identities(tmpdir)
+    # A fixture can be between launch and recording its start time. Match its
+    # private trial log argument, never an unqualified PID or a shared prefix.
+    logs = {str(p / "guard.log") for p in Path(tmpdir).glob("bench-*") if p.is_dir()}
+    left = bench.remaining(end)
+    if logs and left > bench.MIN_LOOKUP:
+        try:
+            rows = bench.parse(bench.ps(*bench.PS, timeout=min(bench.PS_TIMEOUT, left / 2)))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            rows = []
+        for pid, _, _, start, args in rows:
+            if logs.intersection(args.split()):
+                identities.add((pid, start))
+    for identity in identities:
+        left = bench.remaining(end)
+        if left <= bench.MIN_LOOKUP:
+            break
+        bench.signal_identity(identity, signal.SIGKILL, min(bench.PS_TIMEOUT, left))
 
 
 def run_bounded(command, tmpdir, timeout, teardown=5):
@@ -872,16 +917,17 @@ def run_bounded(command, tmpdir, timeout, teardown=5):
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-        reap_fixtures(tmpdir)
+        end = time.monotonic() + teardown
         try:
-            proc.communicate(timeout=teardown)
-        except subprocess.TimeoutExpired:
-            proc.stdout.close()
-            proc.stderr.close()
-            proc.wait(teardown)
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        reap_fixtures(tmpdir, end)
+        proc.stdout.close()
+        proc.stderr.close()
+        proc.wait(timeout=max(0, bench.remaining(end)))
         raise
-    reap_fixtures(tmpdir)
+    reap_fixtures(tmpdir, time.monotonic() + teardown)
     return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
 
@@ -906,6 +952,39 @@ HUNG_RUNNER = textwrap.dedent(
 
 
 class TestEndToEnd(unittest.TestCase):
+    def test_detached_fixture_without_guard_uses_private_log_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "bench-detached"
+            folder.mkdir()
+            log = folder / "guard.log"
+            with subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(12)", str(log)],
+                start_new_session=True,
+            ) as child:
+                try:
+                    self.assertFalse(fixture_identities(tmp))
+                    reap_fixtures(tmp, time.monotonic() + 3)
+                    self.assertEqual(child.wait(timeout=3), -signal.SIGKILL)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+
+    def test_teardown_accounts_for_all_identity_lookups(self):
+        deadlines = []
+        clock = [0.0]
+        def inspect(identity, sig, timeout):
+            deadlines.append(timeout)
+            clock[0] += min(timeout, 0.4)
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(bench.time, "monotonic", side_effect=lambda: clock[0]),
+            patch.object(bench, "signal_identity", side_effect=inspect),
+            patch(__name__ + ".fixture_identities", return_value={(i, T) for i in range(10)}),
+        ):
+            reap_fixtures(tmp, 1.0)
+        self.assertEqual(len(deadlines), 3)
+        self.assertAlmostEqual(clock[0], 1.0)
+
     def test_timeout_cleanup_reaps_fixtures_outside_the_runner_group(self):
         # Review item: include stdio fixtures in the integration test's timeout cleanup.
         with tempfile.TemporaryDirectory() as tmp:

@@ -93,7 +93,7 @@ METHODOLOGY = {
     "achieved cadence per trial is sampled_s / snapshots.",
     "comparison": "Per metric, pooled minus direct on per-trial values; latency "
     "uses per-trial medians. Process count and peak RSS use only trials whose "
-    "barrier snapshot saw the expected process count, and each latency metric "
+    "barrier count matched and all launches were registered. Each latency metric "
     "uses only trials with every planned sample of that metric (N cold, "
     "N x warm_calls warm); the raw values of other "
     "trials stay in trials and summary. Lower is better. Neutral when the absolute "
@@ -573,15 +573,16 @@ def terminate(ownership, budget=TERMINATE):
     """
     end = time.monotonic() + budget
     found = {}
-    for sig, reserve in ((signal.SIGTERM, KILL_RESERVE), (signal.SIGKILL, 0)):
-        found = scan_or_alive(ownership, end)
+    term_end = end - min(KILL_RESERVE, budget / 2)
+    for sig, phase_end in ((signal.SIGTERM, term_end), (signal.SIGKILL, end)):
+        found = scan_or_alive(ownership, phase_end)
         for identity, kib in found.items():
-            left = remaining(end)
+            left = remaining(phase_end)
             if kib is not None and left > MIN_LOOKUP:
                 signal_identity(identity, sig, min(PS_TIMEOUT, left))
-        while found and remaining(end) > reserve:
-            time.sleep(min(0.1, max(0, remaining(end) - reserve)))
-            found = scan_or_alive(ownership, end)
+        while found and remaining(phase_end) > 0:
+            time.sleep(min(0.1, max(0, remaining(phase_end))))
+            found = scan_or_alive(ownership, phase_end)
         if not found:
             return [], []
     unverified = sorted(pid for (pid, _), kib in found.items() if kib is None)
@@ -589,7 +590,7 @@ def terminate(ownership, budget=TERMINATE):
 
 
 def abort(gateway, sampler, ownership):
-    """Bounded cleanup when a trial is interrupted; never raises."""
+    """Best-effort cleanup when a trial is interrupted."""
 
     def owned_processes():
         remaining_pids, unverified = terminate(ownership)
@@ -888,7 +889,7 @@ def metric(trial, name):
         # process count did not run the workload; its raw peaks stay on the
         # trial for diagnosis but give no resource comparison sample.
         seen = (trial.get("barrier") or {}).get("processes")
-        if seen is None or seen != trial["barrier"]["expected"]:
+        if trial.get("unregistered_launches") or seen is None or seen != trial["barrier"]["expected"]:
             return None
         return trial[name]
     if name in LATENCY:
