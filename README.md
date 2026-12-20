@@ -141,11 +141,11 @@ The [gateway](poolhouse.py) keeps one stdio session per entry using the [MCP Pyt
 
 ## What changes when clients share a server?
 
-In a [local benchmark](https://github.com/pjatx/poolhouse/tree/d2b77bfbc3591209f3e442b9d2d31ea6dcdeb06c/examples/benchmark), five and ten clients used less peak memory with Poolhouse. A single client used more. Repeat calls took longer through the gateway at all three sizes.
+In a [local benchmark](https://github.com/pjatx/poolhouse/tree/d2b77bfbc3591209f3e442b9d2d31ea6dcdeb06c/examples/benchmark), five and ten clients used less peak memory with Poolhouse. A single client used more. Repeat calls took longer on average through the gateway. At five and ten clients the difference fell within the benchmark’s variability threshold.
 
-Each comparison shows **direct → Poolhouse**. [Compare the setups](https://poolhouse.wtf/#measure).
+Each comparison shows **direct → Poolhouse**. [Compare the setups](https://poolhouse.wtf/#measure) or [inspect the saved aggregates and checks](examples/benchmark/2026-12-20.json).
 
-| Concurrent clients | Processes | Peak summed RSS | First response | Subsequent call |
+| Concurrent clients | Processes | Peak summed RSS | First reply | Later calls |
 |---|---|---|---|---|
 | 1 | 1 → 2 | 57.1 MiB → 120.2 MiB | 0.5 s → 1.1 s | 3.0 ms → 6.6 ms |
 | 5 | 5 → 2 | 286.2 MiB → 121.5 MiB | 1.5 s → 2.5 s | 10.3 ms → 24.1 ms |
@@ -153,7 +153,7 @@ Each comparison shows **direct → Poolhouse**. [Compare the setups](https://poo
 
 We ran one synthetic Python server on macOS with Apple silicon on December 20, 2026, using Poolhouse 0.1.0, Python 3.13.15 and MCP SDK 1.30.0. All 1,760 replies matched across 30 trials. The test used no external providers.
 
-Each setup ran five times. Process counts include the gateway when pooled. Memory is the mean of the five peak sums of resident memory, including the gateway and benchmark shim and excluding clients. Shared pages may count twice. Times average each trial’s median. The first reply includes startup. Each client then made ten more calls on the same connection. Results depend on the server, hardware and workload.
+Each setup ran five times. We counted processes while all sessions were open, including the gateway when pooled. Memory is the mean of the five peak sums of resident memory, including the gateway and benchmark shim and excluding clients. Shared pages may count twice. Times average the five trial medians. The JSON records both times in seconds. Multiply the warm call means by 1,000 to get milliseconds. The first reply includes startup. Each client then made ten more calls on the same connection. Results depend on the server, hardware and workload.
 
 To repeat the [tested workload](https://github.com/pjatx/poolhouse/tree/d2b77bfbc3591209f3e442b9d2d31ea6dcdeb06c/examples/benchmark), run this from the repository root. Choose a different port if 18791 is in use.
 
