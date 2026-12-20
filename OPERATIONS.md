@@ -57,29 +57,10 @@ Stop any foreground gateway first. Run the installer as the account that runs yo
 A background service needs its environment on every launch. Shell exports alone won't survive a reboot. Pick one of these options.
 
 - **Secret manager.** Provide an executable wrapper that supplies the environment using your manager and ends by running the supplied command with `exec "$@"`. Run `./poolhouse install --wrapper /absolute/path/to/your-wrapper`.
-- **Private environment file.** Prepare the file before adding any passes. This command preserves existing entries. It requires real directories owned by you with no group or other write access. If it fails, stop before adding passes.
+- **Private environment file.** Run this from the checkout to create the file or set an existing file to mode `600`. It prints the path and preserves all entries. If it fails, stop and check that you own the directories and that other users cannot write to them. Use real directories and a regular file with no other links.
 
 ```sh
-uv run --locked python - <<'PY'
-import os
-import stat
-from pathlib import Path
-
-folder = Path.home() / ".config" / "poolhouse"
-for directory in (folder.parent, folder):
-    directory.mkdir(mode=0o700, exist_ok=True)
-    info = directory.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
-        raise SystemExit(f"Check ownership and permissions on {directory}")
-
-file = folder / "service.env"
-if not file.exists():
-    file.touch(mode=0o600, exist_ok=False)
-info = file.lstat()
-if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
-    raise SystemExit(f"Expected a regular file owned only by you at {file}")
-file.chmod(0o600)
-PY
+./poolhouse prepare-env
 ```
 
 Use your secret manager to fill in `~/.config/poolhouse/service.env` with one `NAME=value` per line. For the example above, add `POOLHOUSE_EDITOR` and `POOLHOUSE_TERMINAL`. Preserve any other entries and keep the file owned by you with mode `600`. Values set by the service manager take precedence. Keep each pass in one place.
@@ -129,7 +110,7 @@ poolhouse-b add examples/custom.json --client editor
 poolhouse-b serve
 ```
 
-A name starts with a lowercase letter and has up to 32 characters in total, all lowercase letters, digits or hyphens, so `b2` works and `2nd` does not. The port must be from 1024 to 65535 and free. Poolhouse always listens on `127.0.0.1`. Instance `b` has its own registry at `~/.config/poolhouse/instances/b/servers.json`, its own login service `wtf.poolhouse.gateway.b` on macOS or `poolhouse-b.service` on Linux, and its own URLs such as `http://127.0.0.1:18791/servers/custom/mcp`. Give it its own client passes too.
+A name starts with a lowercase letter and has up to 32 characters in total, all lowercase letters, digits or hyphens, so `b2` works and `2nd` does not. The port must be from 1024 to 65535 and free. Poolhouse always listens on `127.0.0.1`. Instance `b` has its own registry at `~/.config/poolhouse/instances/b/servers.json`, its own login service `wtf.poolhouse.gateway.b` on macOS or `poolhouse-b.service` on Linux, and its own URLs such as `http://127.0.0.1:18791/servers/custom/mcp`. Give it its own client passes too. For a private environment file, run `poolhouse-b prepare-env` and use the printed path with `poolhouse-b install --env-file`.
 
 Every command for that instance needs the same two options, so use an alias. `serve`, `status`, `config` and `list` use the port you give, or 18790 without `--port`: `status` then probes 18790 and reports a different Poolhouse instance only if one answers there. An installed service keeps the port it was installed with: `start`, `restart`, `stop` and `uninstall` read that port from the installed service, so they reach it even without `--port` and refuse a different one. `start` and `restart` also refuse to start while another program holds that port. The default instance, its registry, service and port stay as they are.
 
@@ -235,6 +216,12 @@ Each registry entry can set two deadlines in whole seconds, from 1 to 3600.
 ```
 
 Poolhouse rejects other values when you add a file and when the gateway starts. A rejected import leaves the registry unchanged. Restart the gateway to apply a change.
+
+## Switch back to direct launches
+
+Before changing a client, save its original MCP entry privately. To switch back, restore that entry and restart the client. Verify a read you already know works. Leave the gateway running while other clients still depend on it.
+
+Once the last client has switched back, stop the foreground gateway with Ctrl-C or run `./poolhouse uninstall` for a user service. For a named instance, use the same instance options as at install. Uninstall keeps the registry and environment file.
 
 ## What happens on failure?
 
