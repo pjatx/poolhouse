@@ -45,6 +45,7 @@ Poolhouse runs on the machine where your agents run. Use the foreground command 
 | Add a server from a recipe | `./poolhouse add examples/context7.json --client editor --client terminal` |
 | See configured servers and client URLs | `./poolhouse list` |
 | Run with my current environment | `./poolhouse serve` |
+| Prepare an optional private settings file for the service | `./poolhouse prepare-env` |
 | Run in the background on macOS or Linux | [Install with launchd or systemd](OPERATIONS.md#install-a-background-service) |
 | Check [health and readiness](OPERATIONS.md#health-and-readiness) | `./poolhouse status` |
 | Keep different server names in each client | [Profiles and aliases](OPERATIONS.md#profiles-and-aliases) |
@@ -130,7 +131,7 @@ mcp_servers:
 
 Use the same URL with Streamable HTTP and an Authorization bearer header. Add a lowercase name such as `reviewer` to the server's `clients` list. Supply `POOLHOUSE_REVIEWER` to the gateway and the matching client. Restart the gateway. Use clients that support stateless POST requests with JSON replies.
 
-Ask two clients to find the title of the same pull request. They should agree. Stop the gateway with Ctrl-C. To switch back, restore the previous MCP registration.
+Ask two clients to find the title of the same pull request. They should agree. Stop the gateway with Ctrl-C. To switch back, [restore the previous MCP registration](OPERATIONS.md#switch-back-to-direct-launches).
 
 ## Bring another server
 

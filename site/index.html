@@ -788,49 +788,30 @@ bearer_token_env_var = "POOLHOUSE_TERMINAL"</pre>
               <details>
                 <summary>04 &nbsp; Let it run in the background.</summary>
                 <p>
-                  Optional. Stop the foreground gateway with Ctrl-C. Keep the
-                  checkout in place. Prepare a private file before adding passes.
-                  Existing entries stay intact. Stop if this step fails. Both config
-                  directories must belong to you and prevent writes by other users.
+                  Optional. Press Ctrl-C in the first terminal. Keep the checkout
+                  in place after installation. Create a private settings file
+                  with the command below. If the file already exists,
+                  Poolhouse keeps its contents.
                 </p>
                 <div class="codebox">
                   <div class="codehead">
-                    <span>Prepare the private file</span
+                    <span>Terminal</span
                     ><button
                       class="copytext"
                       type="button"
-                      aria-label="Copy file preparation commands"
+                      aria-label="Copy prepare-env command"
                     >
                       Copy
                     </button>
                   </div>
                   <pre tabindex="0">
-uv run --locked python - &lt;&lt;'PY'
-import os
-import stat
-from pathlib import Path
-
-folder = Path.home() / ".config" / "poolhouse"
-for directory in (folder.parent, folder):
-    directory.mkdir(mode=0o700, exist_ok=True)
-    info = directory.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode &amp; 0o022:
-        raise SystemExit(f"Check ownership and permissions on {directory}")
-
-file = folder / "service.env"
-if not file.exists():
-    file.touch(mode=0o600, exist_ok=False)
-info = file.lstat()
-if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
-    raise SystemExit(f"Expected a regular file owned only by you at {file}")
-file.chmod(0o600)
-PY</pre>
+./poolhouse prepare-env</pre>
                 </div>
                 <p>
-                  Use your secret manager to add both passes to
-                  <code>~/.config/poolhouse/service.env</code>, one
-                  <code>NAME=value</code> per line. Keep the file at mode
-                  <code>600</code>. Then install the service.
+                  After the command prints the file path, use your secret manager
+                  to add the two passes from step 02 to that file, one
+                  <code>NAME=value</code> per line. Then install the service.
+                  <a href="https://github.com/pjatx/poolhouse/blob/main/OPERATIONS.md#install-a-background-service">Prefer a secret manager wrapper?</a>
                 </p>
                 <div class="codebox">
                   <div class="codehead">

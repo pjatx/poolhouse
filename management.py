@@ -10,6 +10,7 @@ import re
 import shlex
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,7 @@ HEALTH_LIMIT = 64 * 1024
 HEALTH_ROUTE_LIMIT = 256
 COMMANDS = (
     "init",
+    "prepare-env",
     "config",
     "add",
     "remove",
@@ -133,10 +135,17 @@ def write_private(path, data):
             Path(tmp.name).unlink(missing_ok=True)
 
 
+def make_registry_dir(folder):
+    # Path.mkdir(parents=True) uses the default mode for intermediate folders.
+    if not folder.parent.exists():
+        make_registry_dir(folder.parent)
+    folder.mkdir(mode=0o700, exist_ok=True)
+
+
 def save_changes(path, incoming, remove, validate, command="./poolhouse"):
     import fcntl
 
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    make_registry_dir(path.parent)
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         entries = load(path) if path.exists() else {}
@@ -280,6 +289,56 @@ def status(authority, entries, instance=None):
         or any(v["state"] != "up" for v in live.values())
     )
     return 2 if degraded else 0
+
+
+def prepare_env(folder):
+    """Create a private service file without reading or replacing its contents."""
+    current = Path.home()
+    for part in folder.relative_to(current).parts:
+        current /= part
+        current.mkdir(mode=0o700, exist_ok=True)
+        info = current.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise ValueError(f"Check ownership and permissions on {current}")
+
+    path = folder / "service.env"
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        existing = path.lstat()
+        if (not stat.S_ISREG(existing.st_mode) or existing.st_uid != os.getuid()
+                or existing.st_nlink != 1):
+            raise ValueError(f"Expected a regular file owned only by you at {path}")
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        except PermissionError:
+            # An owner can change mode even when no read or write bits are set.
+            # Linux O_PATH pins the file without requiring read access.
+            if sys.platform.startswith("linux"):
+                handle = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+                try:
+                    info = os.fstat(handle)
+                    if not os.path.samestat(existing, info) or info.st_nlink != 1:
+                        raise ValueError(f"File changed at {path}")
+                    os.chmod(f"/proc/self/fd/{handle}", 0o600)
+                finally:
+                    os.close(handle)
+            elif os.chmod in os.supports_follow_symlinks:
+                os.chmod(path, 0o600, follow_symlinks=False)
+            else:
+                raise
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    else:
+        existing = os.fstat(fd)
+    try:
+        info = os.fstat(fd)
+        if (not os.path.samestat(existing, info) or info.st_nlink != 1
+                or not os.path.samestat(info, path.lstat())):
+            raise ValueError(f"File changed at {path}")
+        os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
+    return path
 
 
 def service_command(registry, env_file, wrapper, instance=None, port=None, audit_log=None):
@@ -589,6 +648,7 @@ def main(validate, serve, authority):
         "service, and --port PORT selects the loopback port (default 18790).",
     )
     subs = parser.add_subparsers(dest="action", required=True)
+    subs.add_parser("prepare-env", help="Create or secure service.env without changing its contents")
     init = subs.add_parser("init", help="Choose local servers and preview client setup")
     init.add_argument(
         "--source",
@@ -652,6 +712,9 @@ def main(validate, serve, authority):
         path = args.audit_log.expanduser()
         args.audit_log = path.parent.resolve() / path.name
     try:
+        if args.action == "prepare-env":
+            print(prepare_env(registry.parent))
+            return
         if args.action in ("add", "remove"):
             edit(registry, args, validate, command)
             return
