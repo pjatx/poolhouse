@@ -586,6 +586,70 @@
           <figcaption id="status" role="status"></figcaption>
         </figure>
       </section>
+      <section id="measure" aria-labelledby="measure-title">
+        <div class="wrap">
+          <div>
+            <p class="tagline"><svg width="28" height="28" style="vertical-align:middle" aria-hidden="true"><use href="#mark" /></svg> &nbsp; Offline benchmark</p>
+            <h2 id="measure-title">When does sharing <em>pay off?</em></h2>
+            <p>Ten sessions normally started ten copies of our test server. With Poolhouse, they shared one copy and a gateway.</p>
+            <p>Peak memory fell at five and ten clients. With one client, the gateway more than doubled it. Repeat calls took longer on average through the gateway at every size.</p>
+            <a href="https://github.com/pjatx/poolhouse/tree/d2b77bfbc3591209f3e442b9d2d31ea6dcdeb06c/examples/benchmark">Run the benchmark ↗</a>
+          </div>
+          <div class="proof">
+            <div class="choices" role="group" aria-label="Concurrent clients">
+              <button type="button" aria-controls="cohort-1" aria-pressed="false">1 client</button>
+              <button type="button" aria-controls="cohort-5" aria-pressed="false">5 clients</button>
+              <button type="button" aria-controls="cohort-10" aria-pressed="true">10 clients</button>
+            </div>
+            <div id="cohort-1" hidden>
+              <table aria-label="Results for 1 client">
+                <thead>
+                  <tr><th scope="col">Metric</th><th scope="col">Direct</th><th scope="col">Poolhouse</th></tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">Processes</th><td>1</td><td>2</td></tr>
+                  <tr><th scope="row">Peak RSS</th><td>57.1 MiB</td><td>120.2 MiB</td></tr>
+                  <tr><th scope="row">First reply</th><td>0.5 s</td><td>1.1 s</td></tr>
+                  <tr><th scope="row">Later calls</th><td>3.0 ms</td><td>6.6 ms</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div id="cohort-5" hidden>
+              <table aria-label="Results for 5 clients">
+                <thead>
+                  <tr><th scope="col">Metric</th><th scope="col">Direct</th><th scope="col">Poolhouse</th></tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">Processes</th><td>5</td><td>2</td></tr>
+                  <tr><th scope="row">Peak RSS</th><td>286.2 MiB</td><td>121.5 MiB</td></tr>
+                  <tr><th scope="row">First reply</th><td>1.5 s</td><td>2.5 s</td></tr>
+                  <tr><th scope="row">Later calls</th><td>10.3 ms</td><td>24.1 ms</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div id="cohort-10">
+              <table aria-label="Results for 10 clients">
+                <thead>
+                  <tr><th scope="col">Metric</th><th scope="col">Direct</th><th scope="col">Poolhouse</th></tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">Processes</th><td>10</td><td>2</td></tr>
+                  <tr><th scope="row">Peak RSS</th><td>572.2 MiB</td><td>122.0 MiB</td></tr>
+                  <tr><th scope="row">First reply</th><td>4.2 s</td><td>2.2 s</td></tr>
+                  <tr><th scope="row">Later calls</th><td>26.4 ms</td><td>80.3 ms</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="note">Five trials per setup. Each client made one cold lookup and ten more on the same connection.</p>
+            <details>
+              <summary>How we measured</summary>
+              <small>Local Python fixture · 2026-12-20 · macOS on Apple silicon · Poolhouse 0.1.0 · Python 3.13.15 · MCP SDK 1.30.0. All 1,760 replies matched across 30 trials. We counted processes with all sessions open. Peak RSS averages the highest summed resident memory per trial, including the gateway and benchmark shim when pooled. Times average the trial medians. First replies include startup. No external services were called. Client processes are excluded from memory measurements. RSS can count shared pages more than once. At five and ten clients, the repeat-call difference fell within the benchmark’s variability threshold. Results vary by server and hardware.
+                <a href="https://github.com/pjatx/poolhouse/blob/main/examples/benchmark/2026-12-20.json">View the saved results</a>
+              </small>
+            </details>
+          </div>
+        </div>
+      </section>
       <section id="config" aria-labelledby="config-title">
         <div id="guide" class="wrap">
           <p id="copyStatus" class="visually-hidden" role="status" aria-live="polite"></p>

@@ -1,0 +1,128 @@
+{
+  "description": "Offline benchmark aggregates. The source run includes 30 trials of a synthetic Python lookup on macOS with Apple silicon. Raw trial logs are excluded.",
+  "date": "2026-12-20",
+  "versions": {
+    "poolhouse": "0.1.0",
+    "python": "3.13.15",
+    "git_commit": "d2b77bfbc3591209f3e442b9d2d31ea6dcdeb06c",
+    "mcp": "1.30.0"
+  },
+  "parameters": {
+    "clients": [
+      1,
+      5,
+      10
+    ],
+    "trials": 5,
+    "warm_calls": 10,
+    "trial_timeout_s": 60.0,
+    "sample_interval_s": 0.05
+  },
+  "checks": {
+    "responses_equal": true,
+    "reply_problems": {
+      "missing": 0,
+      "duplicate": 0,
+      "mismatched": 0
+    },
+    "cleanup_ok": true,
+    "live_provider_calls": 0,
+    "guards_installed": true,
+    "failures": 0
+  },
+  "trials_completed": 30,
+  "calls_completed": 1760,
+  "method": "Counts at the barrier with all sessions open. Memory is the mean of per-trial peak summed RSS. Latencies are means of per-trial medians. Multiply seconds by 1000 for milliseconds.",
+  "comparison": {
+    "1": {
+      "barrier_processes": {
+        "direct": 1,
+        "pooled": 2
+      },
+      "peak_rss_mib": {
+        "direct_mean": 57.128125,
+        "pooled_mean": 120.165625,
+        "direct_stdev": 0.033874192794810624,
+        "pooled_stdev": 0.13648417376201535,
+        "verdict": "regression",
+        "reason": null
+      },
+      "cold_median_s": {
+        "direct_mean": 0.5214113084133715,
+        "pooled_mean": 1.0760295585962012,
+        "direct_stdev": 0.03867798619468931,
+        "pooled_stdev": 0.04352272641461468,
+        "verdict": "regression",
+        "reason": null
+      },
+      "warm_median_s": {
+        "direct_mean": 0.002968929198686965,
+        "pooled_mean": 0.006573412497527897,
+        "direct_stdev": 0.0010348436033095641,
+        "pooled_stdev": 0.00042004415307867507,
+        "verdict": "regression",
+        "reason": null
+      }
+    },
+    "5": {
+      "barrier_processes": {
+        "direct": 5,
+        "pooled": 2
+      },
+      "peak_rss_mib": {
+        "direct_mean": 286.203125,
+        "pooled_mean": 121.471875,
+        "direct_stdev": 0.10364452469860624,
+        "pooled_stdev": 0.035630482034348064,
+        "verdict": "improvement",
+        "reason": null
+      },
+      "cold_median_s": {
+        "direct_mean": 1.5466575419937727,
+        "pooled_mean": 2.4607677415944638,
+        "direct_stdev": 0.3747157098995489,
+        "pooled_stdev": 2.156729422080379,
+        "verdict": "neutral",
+        "reason": "within variance"
+      },
+      "warm_median_s": {
+        "direct_mean": 0.010322687402367591,
+        "pooled_mean": 0.024133137505850756,
+        "direct_stdev": 0.005380957981902503,
+        "pooled_stdev": 0.009274724227187106,
+        "verdict": "neutral",
+        "reason": "within variance"
+      }
+    },
+    "10": {
+      "barrier_processes": {
+        "direct": 10,
+        "pooled": 2
+      },
+      "peak_rss_mib": {
+        "direct_mean": 572.19375,
+        "pooled_mean": 122.0125,
+        "direct_stdev": 0.27457353295611,
+        "pooled_stdev": 0.23809547061000552,
+        "verdict": "improvement",
+        "reason": null
+      },
+      "cold_median_s": {
+        "direct_mean": 4.224840675294399,
+        "pooled_mean": 2.227519270905759,
+        "direct_stdev": 0.3610526241913331,
+        "pooled_stdev": 0.6531538691741635,
+        "verdict": "improvement",
+        "reason": null
+      },
+      "warm_median_s": {
+        "direct_mean": 0.02639757900615223,
+        "pooled_mean": 0.08029467900341843,
+        "direct_stdev": 0.01549862040783137,
+        "pooled_stdev": 0.0557779830059156,
+        "verdict": "neutral",
+        "reason": "within variance"
+      }
+    }
+  }
+}
