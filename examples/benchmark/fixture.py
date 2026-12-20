@@ -48,24 +48,39 @@ def target(event, args):
     return address
 
 
-def process_start(pid):
-    """The kernel start time of pid as `ps -o lstart=` prints it, or None.
+def ps_env():
+    """The environment for every ps call that reads a process start time.
+
+    `lstart` prints local time, and the gateway and stdio launches do not pass
+    the caller's TZ on, so every identity lookup pins the same zone.
+    """
+    return {**os.environ, "LC_ALL": "C", "TZ": "UTC0"}
+
+
+def read_start(pid, timeout=5):
+    """The kernel start time of pid as `ps -o lstart=` prints it.
 
     This is the start half of every (pid, start) process identity the runner
-    registers, so the fixture and the runner must both use it.
+    registers, so the fixture and the runner must both use it. Raises OSError
+    or SubprocessError when ps fails, including when pid is not running.
     """
+    done = subprocess.run(
+        ["ps", "-o", "lstart=", "-p", str(pid)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=timeout,
+        env=ps_env(),
+    )
+    return " ".join(done.stdout.split()) or None
+
+
+def process_start(pid):
+    """The start time of pid, or None when it cannot be read."""
     try:
-        done = subprocess.run(
-            ["ps", "-o", "lstart=", "-p", str(pid)],
-            capture_output=True,
-            text=True,
-            check=True,
-            timeout=5,
-            env={**os.environ, "LC_ALL": "C"},
-        )
+        return read_start(pid)
     except (OSError, subprocess.SubprocessError):
         return None
-    return " ".join(done.stdout.split()) or None
 
 
 def guard(log, role):
@@ -84,7 +99,8 @@ def guard(log, role):
 
     sys.addaudithook(hook)
     # The exact identity of this launch, so the runner owns it even if it exits
-    # before the next process scan.
+    # before the next process scan. A null start installs the guard but
+    # registers nothing; the runner reports it unless a scan saw this pid.
     pid = os.getpid()
     write({"installed": role, "pid": pid, "start": process_start(pid)})
 
