@@ -983,4 +983,15 @@
     if (button.classList.contains("copytext")) copyCode(button);
     else if (button.id === "showSetup") showSetup();
   });
+
+  const cohorts = document.querySelectorAll("#measure button[aria-controls]");
+  cohorts.forEach((choice) => {
+    choice.addEventListener("click", () => {
+      cohorts.forEach((button) => {
+        const selected = button === choice;
+        button.setAttribute("aria-pressed", String(selected));
+        document.getElementById(button.getAttribute("aria-controls")).hidden = !selected;
+      });
+    });
+  });
 })();

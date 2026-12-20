@@ -139,6 +139,28 @@ Copy [examples/custom.json](examples/custom.json) to `servers.local.json`. Each 
 
 The [gateway](poolhouse.py) keeps one stdio session per entry using the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) and [mcp-proxy](https://github.com/sparfenyuk/mcp-proxy). Each server has its own retry loop. All permitted clients share its upstream account and enabled tools. Sharing a process alone doesn’t reduce the tool descriptions in an agent’s context.
 
+## What changes when clients share a server?
+
+In a [local benchmark](https://github.com/pjatx/poolhouse/tree/d2b77bfbc3591209f3e442b9d2d31ea6dcdeb06c/examples/benchmark), five and ten clients used less peak memory with Poolhouse. A single client used more. Repeat calls took longer through the gateway at all three sizes.
+
+Each comparison shows **direct → Poolhouse**. [Compare the setups](https://poolhouse.wtf/#measure).
+
+| Concurrent clients | Processes | Peak summed RSS | First response | Subsequent call |
+|---|---|---|---|---|
+| 1 | 1 → 2 | 57.1 MiB → 120.2 MiB | 0.5 s → 1.1 s | 3.0 ms → 6.6 ms |
+| 5 | 5 → 2 | 286.2 MiB → 121.5 MiB | 1.5 s → 2.5 s | 10.3 ms → 24.1 ms |
+| 10 | 10 → 2 | 572.2 MiB → 122.0 MiB | 4.2 s → 2.2 s | 26.4 ms → 80.3 ms |
+
+We ran one synthetic Python server on macOS with Apple silicon on December 20, 2026, using Poolhouse 0.1.0, Python 3.13.15 and MCP SDK 1.30.0. All 1,760 replies matched across 30 trials. The test used no external providers.
+
+Each setup ran five times. Process counts include the gateway when pooled. Memory is the mean of the five peak sums of resident memory, including the gateway and benchmark shim and excluding clients. Shared pages may count twice. Times average each trial’s median. The first reply includes startup. Each client then made ten more calls on the same connection. Results depend on the server, hardware and workload.
+
+To repeat the [tested workload](https://github.com/pjatx/poolhouse/tree/d2b77bfbc3591209f3e442b9d2d31ea6dcdeb06c/examples/benchmark), run this from the repository root. Choose a different port if 18791 is in use.
+
+```sh
+uv run --locked --python 3.13 python examples/benchmark/run.py --clients 1,5,10 --trials 5 --warm-calls 10 --timeout 60 --instance bench --port 18791
+```
+
 ## Development
 
 ```sh
