@@ -750,6 +750,21 @@ class TestInstances(unittest.TestCase):
         self.ctl.assert_not_called()
         self.serve.assert_not_called()
 
+    def test_prepare_env_repairs_unreadable_settings_in_place(self):
+        path = self.home / ".config/poolhouse/service.env"
+        path.parent.mkdir(parents=True)
+        path.write_text("# existing settings\n")
+        original = path.stat()
+        for mode in (0o200, 0o000):
+            with self.subTest(mode=mode):
+                path.chmod(mode)
+                code, output = self.cli("prepare-env")
+                self.assertEqual(code, 0, output)
+                self.assertTrue(os.path.samestat(original, path.stat()))
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(path.read_text(), "# existing settings\n")
+                self.assertNotIn("existing settings", output)
+
     def test_prepare_env_rejects_links_special_files_and_writable_parents(self):
         path = self.home / ".config/poolhouse/service.env"
         path.parent.mkdir(parents=True)

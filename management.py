@@ -306,17 +306,35 @@ def prepare_env(folder):
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
         existing = path.lstat()
-        if not stat.S_ISREG(existing.st_mode):
-            raise ValueError(f"Expected a regular file at {path}")
+        if (not stat.S_ISREG(existing.st_mode) or existing.st_uid != os.getuid()
+                or existing.st_nlink != 1):
+            raise ValueError(f"Expected a regular file owned only by you at {path}")
         try:
             fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-        except PermissionError as exc:
-            raise ValueError(f"Check ownership and read access on {path}") from exc
+        except PermissionError:
+            # An owner can change mode even when no read or write bits are set.
+            # Linux O_PATH pins the file without requiring read access.
+            if sys.platform.startswith("linux"):
+                handle = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+                try:
+                    info = os.fstat(handle)
+                    if not os.path.samestat(existing, info) or info.st_nlink != 1:
+                        raise ValueError(f"File changed at {path}")
+                    os.chmod(f"/proc/self/fd/{handle}", 0o600)
+                finally:
+                    os.close(handle)
+            elif os.chmod in os.supports_follow_symlinks:
+                os.chmod(path, 0o600, follow_symlinks=False)
+            else:
+                raise
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    else:
+        existing = os.fstat(fd)
     try:
         info = os.fstat(fd)
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                or info.st_nlink != 1 or not os.path.samestat(info, path.lstat())):
-            raise ValueError(f"Expected a regular file owned only by you at {path}")
+        if (not os.path.samestat(existing, info) or info.st_nlink != 1
+                or not os.path.samestat(info, path.lstat())):
+            raise ValueError(f"File changed at {path}")
         os.fchmod(fd, 0o600)
     finally:
         os.close(fd)
