@@ -30,13 +30,13 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 
-from fixture import guard, process_start, reply
+from fixture import guard, ps_env, read_start, reply
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from management import revision  # noqa: E402
+from management import global_options, options, revision  # noqa: E402
 from poolhouse import AUTHORITY, HOST, PORT  # noqa: E402
 
 SCHEMA_VERSION = 1
@@ -44,9 +44,18 @@ SAMPLE_INTERVAL = 0.05
 HEALTH_INTERVAL = 0.02
 GATEWAY_STOP = 10
 SETTLE = 10
+# One budget for terminate: every scan, identity check and wait. The last
+# KILL_RESERVE seconds are kept for SIGKILL.
+TERMINATE = 10
+KILL_RESERVE = 3
+PS_TIMEOUT = 5
+MIN_LOOKUP = 0.05
+# A start-time lookup that failed: the process may or may not be running.
+UNKNOWN = object()
 PS = ["-ww", "-A", "-o", "pid=,ppid=,rss=,stat=,lstart=,args="]
 METRICS = ("peak_rss_mib", "processes", "cold_median_s", "warm_median_s")
 MODES = ("direct", "pooled")
+LATENCY = {"cold_median_s": "cold_s", "warm_median_s": "warm_s"}
 
 METHODOLOGY = {
     "workload": "Each of N clients opens one MCP session, calls initialize and "
@@ -54,7 +63,8 @@ METHODOLOGY = {
     "in order. All N clients run concurrently inside the runner process.",
     "direct": "Each client launches its own fixture over stdio: N fixture processes.",
     "pooled": "The runner starts the released gateway (poolhouse.py serve, "
-    f"unchanged) on {AUTHORITY} through a shim mode of run.py that installs the "
+    "unchanged) on parameters.authority, with parameters.instance when set, "
+    "through a shim mode of run.py that installs the "
     "network guard. Its fresh registry lists exactly the N clients, each with a "
     "fresh pass. Once /healthz reports the trial registry and bench up, each "
     "client connects over streamable HTTP with its own pass. One gateway and one "
@@ -74,25 +84,34 @@ METHODOLOGY = {
     "timers. Pooled counts the gateway and its fixture; direct counts the N "
     "fixtures. Clients run inside the runner and are excluded in both modes. The "
     "gateway shim also imports the runner's client modules, which is counted "
-    "against pooled.",
+    "against pooled. Start times are read with TZ=UTC0 everywhere. A guard line "
+    "without a start time registers nothing and fails the trial unless a scan "
+    "saw that pid.",
     "rss": "Resident set size from ps in KiB, summed per snapshot and reported in "
     "MiB. Peak count and peak RSS are separate maxima over valid snapshots. "
     "Shared pages are counted once per process. Each ps call takes time, so the "
     "achieved cadence per trial is sampled_s / snapshots.",
     "comparison": "Per metric, pooled minus direct on per-trial values; latency "
     "uses per-trial medians. Process count and peak RSS use only trials whose "
-    "barrier snapshot saw the expected process count; the raw peaks of other "
+    "barrier count matched and all launches were registered. Each latency metric "
+    "uses only trials with every planned sample of that metric (N cold, "
+    "N x warm_calls warm); the raw values of other "
     "trials stay in trials and summary. Lower is better. Neutral when the absolute "
     "difference of means is at most twice the larger per-trial stdev, at most 5% "
     "of the direct mean, or either mode has fewer than 2 valid trials.",
     "trial_order": "Each trial runs both modes back to back. The first mode "
     "alternates between trials and flips between workload sizes.",
-    "failures": "A client exception, error result, unexpected reply or the "
-    "per-trial deadline fails that client; the trial continues. A wrong process "
-    "count at the barrier, a missing guard or a cleanup leftover also counts.",
+    "failures": "A client exception, error result, a result other than exactly "
+    "one text item with the expected reply, or the per-trial deadline fails that "
+    "client; the trial continues. The deadline also bounds every health request. "
+    "A wrong process count at the barrier, a missing guard, a launch without a "
+    "registered identity or a cleanup leftover also counts.",
     "cleanup": f"The gateway gets SIGINT and up to {GATEWAY_STOP} s before a kill. "
-    f"Then up to {SETTLE} s for no marker process to remain and for {AUTHORITY} "
-    "to refuse connections. Leftovers are terminated and fail the check.",
+    f"Then up to {SETTLE} s for no marker process to remain and for the gateway "
+    f"address to refuse connections. Leftovers are terminated within {TERMINATE} s "
+    "that cover every scan, identity check and wait, and fail the check. A process "
+    "whose identity cannot be checked in that budget is never signalled and is "
+    "reported in unverified_pids.",
     "guard": "A Python audit hook in the runner, the gateway and every fixture "
     "blocks and logs socket connect, sendto, sendmsg, getaddrinfo and "
     "gethostbyname to anything but loopback or Unix sockets. Native code that "
@@ -149,21 +168,58 @@ def owned(rows, marker, known=()):
     return found
 
 
-def ps(*args):
+def ps(*args, timeout=PS_TIMEOUT):
     done = subprocess.run(
         ["ps", *args],
         capture_output=True,
         text=True,
         check=True,
-        timeout=5,
-        env={**os.environ, "LC_ALL": "C"},
+        timeout=timeout,
+        env=ps_env(),
     )
     return done.stdout
 
 
-def start_time(pid):
-    """The process start time for pid, or None if it is not running."""
-    return process_start(pid)
+def remaining(end):
+    return math.inf if end is None else end - time.monotonic()
+
+
+def start_time(pid, timeout=PS_TIMEOUT):
+    """The start time of pid, None once it is confirmed gone, or UNKNOWN.
+
+    A failed lookup is not an exit: only the kernel's answer that no such
+    process exists confirms one.
+    """
+    try:
+        start = read_start(pid, timeout)
+    except (OSError, subprocess.SubprocessError):
+        start = None
+    if start:
+        return start
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None
+    except OSError:
+        pass
+    return UNKNOWN
+
+
+def unregistered_launches(guards, seen):
+    """Guard lines whose launch has no usable identity and no scan ever saw.
+
+    The guard is installed either way, but such a launch cannot be counted or
+    cleaned up by identity, so process accounting for the trial is incomplete.
+    """
+    seen_pids = {pid for pid, _ in seen}
+    return sorted(
+        (line["installed"], line["pid"])
+        for line in guards
+        if "installed" in line
+        and isinstance(line.get("pid"), int)
+        and not isinstance(line.get("start"), str)
+        and line["pid"] not in seen_pids
+    )
 
 
 def tolerant_guard(log):
@@ -185,12 +241,15 @@ class Ownership:
         self.log = log
         self.lock = threading.Lock()
         self.known = set()
+        # Identities a process scan actually saw, as opposed to guard lines.
+        self.seen = set()
 
     def update(self, rows, guards=()):
         with self.lock:
             self.known.update(guard_identities(guards))
             found = owned(rows, self.marker, self.known)
             self.known.update(found)
+            self.seen.update(found)
         return found
 
     def adopt(self):
@@ -200,27 +259,43 @@ class Ownership:
             self.known.update(identities)
         return identities
 
-    def scan(self):
-        return self.update(parse(ps(*PS)), tolerant_guard(self.log))
+    def scan(self, timeout=PS_TIMEOUT):
+        return self.update(parse(ps(*PS, timeout=timeout)), tolerant_guard(self.log))
 
     def register(self, pid):
         start = start_time(pid)
-        if start is not None:
+        if start not in (None, UNKNOWN):
             with self.lock:
                 self.known.add((pid, start))
 
-    def alive(self):
-        """Fallback when a full scan fails: registered identities still alive."""
+    def alive(self, end=None):
+        """Fallback when a full scan fails: registered identities not confirmed gone.
+
+        A confirmed live identity maps to 0. One whose lookup failed, or that
+        the budget ending at `end` left unchecked, maps to None (unverified).
+        """
         self.adopt()
         with self.lock:
-            known = list(self.known)
-        return {ident: 0 for ident in known if start_time(ident[0]) == ident[1]}
+            known = sorted(self.known)
+        found = {}
+        for pid, start in known:
+            left = remaining(end)
+            current = (
+                start_time(pid, min(PS_TIMEOUT, left))
+                if left > MIN_LOOKUP
+                else UNKNOWN
+            )
+            if current is UNKNOWN:
+                found[(pid, start)] = None
+            elif current == start:
+                found[(pid, start)] = 0
+        return found
 
 
-def signal_identity(identity, sig):
-    """Signal pid only if it is still the same process instance."""
+def signal_identity(identity, sig, timeout=PS_TIMEOUT):
+    """Signal pid only if it is verifiably still the same process instance."""
     pid, start = identity
-    if start_time(pid) != start:
+    if start_time(pid, timeout) != start:
         return False
     try:
         os.kill(pid, sig)
@@ -253,13 +328,18 @@ class Sampler(threading.Thread):
                 self.failed += 1
             return None
         with self.lock:
+            # A barrier scan still running in its worker thread when sampling
+            # stops must not move the peaks reported for the sampled window.
+            if self.stopped.is_set():
+                return found
             self.snapshots += 1
             self.processes = max(self.processes, len(found))
             self.rss_kib = max(self.rss_kib, sum(found.values()))
         return found
 
     def stop(self, timeout=None):
-        self.stopped.set()
+        with self.lock:
+            self.stopped.set()
         if self.is_alive():
             self.join(timeout)
 
@@ -320,6 +400,21 @@ class Client:
         self.error = None
 
 
+def reply_text(result):
+    """The text of a successful result that is exactly one text item, else None.
+
+    None never equals an expected reply, so an error, incomplete or padded
+    result is recorded as a mismatch as well as failing its client.
+    """
+    if getattr(result, "isError", False):
+        return None
+    content = getattr(result, "content", None) or []
+    if len(content) != 1 or getattr(content[0], "type", None) != "text":
+        return None
+    text = getattr(content[0], "text", None)
+    return text if isinstance(text, str) else None
+
+
 async def visit(client, session_for, t0, deadline, cohort, warm_calls):
     held = False
     try:
@@ -335,7 +430,7 @@ async def visit(client, session_for, t0, deadline, cohort, warm_calls):
                         "lookup", {"guest": client.name, "call": call}
                     )
                     end = time.perf_counter()
-                    text = getattr(result.content[0], "text", None)
+                    text = reply_text(result)
                     client.replies.append((client.name, call, text))
                     if result.isError or text != reply(client.name, call):
                         raise RuntimeError(f"unexpected reply to call {call}")
@@ -364,7 +459,7 @@ def direct_sessions(fixture_args, errors):
     return session_for
 
 
-def pooled_sessions(passes):
+def pooled_sessions(passes, authority=AUTHORITY):
     @asynccontextmanager
     async def session_for(name):
         async with (
@@ -372,7 +467,7 @@ def pooled_sessions(passes):
                 trust_env=False, headers={"Authorization": f"Bearer {passes[name]}"}
             ) as http,
             streamable_http_client(
-                f"http://{AUTHORITY}/servers/bench/mcp",
+                f"http://{authority}/servers/bench/mcp",
                 http_client=http,
                 terminate_on_close=False,
             ) as (rx, tx, _),
@@ -383,30 +478,50 @@ def pooled_sessions(passes):
     return session_for
 
 
-def port_open():
+def port_open(authority=AUTHORITY):
+    host, port = authority.rsplit(":", 1)
     with socket.socket() as probe:
         probe.settimeout(1)
-        return probe.connect_ex((HOST, PORT)) == 0
+        return probe.connect_ex((host, int(port))) == 0
 
 
-async def wait_ready(gateway, registry_revision, deadline):
+def healthy(data, registry_revision, instance=None):
+    return (
+        isinstance(data, dict)
+        and data.get("service") == "poolhouse"
+        and data.get("instance") == instance
+        and data.get("registry") == registry_revision
+        and data.get("servers", {}).get("bench", {}).get("state") == "up"
+    )
+
+
+async def wait_ready(
+    gateway, registry_revision, deadline, authority=AUTHORITY, instance=None
+):
+    """Return once health matches this trial; the deadline bounds every request.
+
+    A matching reply that completes after the deadline is refused, so clients
+    never start with an expired deadline.
+    """
     loop = asyncio.get_running_loop()
-    async with httpx.AsyncClient(trust_env=False, timeout=2) as http:
-        while gateway.poll() is None:
-            if loop.time() > deadline:
-                raise TimeoutError("gateway not healthy before the trial deadline")
-            try:
-                data = (await http.get(f"http://{AUTHORITY}/healthz")).json()
-            except (httpx.HTTPError, ValueError):
-                data = None
-            if (
-                isinstance(data, dict)
-                and data.get("service") == "poolhouse"
-                and data.get("registry") == registry_revision
-                and data.get("servers", {}).get("bench", {}).get("state") == "up"
-            ):
-                return
-            await asyncio.sleep(HEALTH_INTERVAL)
+    late = TimeoutError("gateway not healthy before the trial deadline")
+    try:
+        async with (
+            asyncio.timeout_at(deadline),
+            httpx.AsyncClient(trust_env=False, timeout=2) as http,
+        ):
+            while gateway.poll() is None:
+                try:
+                    data = (await http.get(f"http://{authority}/healthz")).json()
+                except (httpx.HTTPError, ValueError):
+                    data = None
+                if healthy(data, registry_revision, instance):
+                    if loop.time() >= deadline:
+                        raise late
+                    return
+                await asyncio.sleep(HEALTH_INTERVAL)
+    except TimeoutError:
+        raise late from None
     raise RuntimeError(f"gateway exited with status {gateway.returncode}")
 
 
@@ -422,21 +537,26 @@ def stop_gateway(gateway):
         return True
 
 
-def scan_or_alive(ownership):
-    try:
-        return ownership.scan()
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return ownership.alive()
+def scan_or_alive(ownership, end=None):
+    """Owned identities, by full scan when the budget allows, else one by one."""
+    left = remaining(end)
+    if left > MIN_LOOKUP:
+        try:
+            return ownership.scan(min(PS_TIMEOUT, left))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return ownership.alive(end)
 
 
-async def settle(ownership):
+async def settle(ownership, authority=AUTHORITY):
     end = time.monotonic() + SETTLE
     while True:
+        timeout = min(PS_TIMEOUT, max(MIN_LOOKUP, end - time.monotonic()))
         try:
-            found = await asyncio.to_thread(ownership.scan)
+            found = await asyncio.to_thread(ownership.scan, timeout)
         except (OSError, ValueError, subprocess.SubprocessError):
             found = None
-        free = not port_open()
+        free = not port_open(authority)
         if found == {} and free:
             return [], True
         if time.monotonic() > end:
@@ -444,28 +564,54 @@ async def settle(ownership):
         await asyncio.sleep(0.1)
 
 
-def terminate(ownership):
-    """Signal every owned identity, revalidating each just before its signal."""
+def terminate(ownership, budget=TERMINATE):
+    """Signal every owned identity, revalidating each just before its signal.
+
+    One budget, started before the first inspection, covers every scan,
+    identity check and wait. Returns the pids not confirmed gone and, among
+    them, those whose identity could not be checked. Those are never signalled.
+    """
+    end = time.monotonic() + budget
     found = {}
-    for sig, wait in ((signal.SIGTERM, 5), (signal.SIGKILL, 2)):
-        found = scan_or_alive(ownership)
-        for identity in found:
-            signal_identity(identity, sig)
-        end = time.monotonic() + wait
-        while found and time.monotonic() < end:
-            time.sleep(0.1)
-            found = scan_or_alive(ownership)
+    term_end = end - min(KILL_RESERVE, budget / 2)
+    for sig, phase_end in ((signal.SIGTERM, term_end), (signal.SIGKILL, end)):
+        # Retry late discoveries and inconclusive rechecks within this phase.
+        # A confirmed send needs no repeat while the process is exiting.
+        sent = set()
+        found = scan_or_alive(ownership, phase_end)
+        while found and remaining(phase_end) > 0:
+            for identity, kib in found.items():
+                left = remaining(phase_end)
+                if left <= MIN_LOOKUP:
+                    break
+                if identity in sent or kib is None:
+                    continue
+                if signal_identity(identity, sig, min(PS_TIMEOUT, left)):
+                    sent.add(identity)
+            time.sleep(min(0.1, max(0, remaining(phase_end))))
+            found = scan_or_alive(ownership, phase_end)
         if not found:
-            return []
-    return sorted(pid for pid, _ in found)
+            return [], []
+    unverified = sorted(pid for (pid, _), kib in found.items() if kib is None)
+    return sorted(pid for pid, _ in found), unverified
 
 
 def abort(gateway, sampler, ownership):
-    """Bounded cleanup when a trial is interrupted; never raises."""
+    """Best-effort cleanup when a trial is interrupted."""
+
+    def owned_processes():
+        remaining_pids, unverified = terminate(ownership)
+        if remaining_pids:
+            print(
+                f"trial cleanup could not confirm exit of {remaining_pids}"
+                f" (unverified {unverified})",
+                file=sys.stderr,
+            )
+
     for step in (
         lambda: gateway is not None and stop_gateway(gateway),
         lambda: sampler.stop(timeout=5),
-        lambda: terminate(ownership),
+        owned_processes,
     ):
         try:
             step()
@@ -485,17 +631,27 @@ def read_guard(log):
 
 
 def reply_problems(replies, clients, warm_calls):
+    """Count missing, duplicate and mismatched replies against the plan.
+
+    The plan is never built: its size comes from the counts and membership
+    from the ranges, so a large warm_calls cut short costs nothing extra.
+    """
     seen = Counter((guest, call) for guest, call, _ in replies)
-    planned = {
-        (f"client{i:02d}", call)
-        for i in range(1, clients + 1)
-        for call in range(warm_calls + 1)
-    }
+    names = {f"client{i:02d}" for i in range(1, clients + 1)}
+
+    def planned(guest, call):
+        return (
+            guest in names
+            and isinstance(call, int)
+            and not isinstance(call, bool)
+            and 0 <= call <= warm_calls
+        )
+
     return {
-        "missing": len(planned - seen.keys()),
+        "missing": clients * (warm_calls + 1) - sum(planned(*key) for key in seen),
         "duplicate": sum(count - 1 for count in seen.values() if count > 1),
         "mismatched": sum(
-            (guest, call) not in planned or text != reply(guest, call)
+            not planned(guest, call) or text != reply(guest, call)
             for guest, call, text in replies
         ),
     }
@@ -505,8 +661,10 @@ async def run_trial(mode, clients, trial, order, args):
     marker = f"bench-{uuid.uuid4().hex}"
     names = [f"client{i:02d}" for i in range(1, clients + 1)]
     expected = clients if mode == "direct" else 2
+    authority, instance = endpoint(args)
     gateway_start = None
     killed = False
+    unverified = []
     with (
         tempfile.TemporaryDirectory(prefix=f"{marker}-") as tmp,
         open(os.devnull, "w") as errors,
@@ -538,7 +696,7 @@ async def run_trial(mode, clients, trial, order, args):
                 if key in os.environ
             }
             env.update({f"POOLHOUSE_{n.upper()}": p for n, p in passes.items()})
-            session_for = pooled_sessions(passes)
+            session_for = pooled_sessions(passes, authority)
         measured = False
         try:
             sampler.start()
@@ -546,8 +704,8 @@ async def run_trial(mode, clients, trial, order, args):
             t0 = time.perf_counter()
             if mode == "pooled":
                 try:
-                    if port_open():
-                        raise RuntimeError(f"{AUTHORITY} in use before launch")
+                    if port_open(authority):
+                        raise RuntimeError(f"{authority} in use before launch")
                     launch = time.perf_counter()
                     gateway = subprocess.Popen(
                         [
@@ -556,6 +714,7 @@ async def run_trial(mode, clients, trial, order, args):
                             "--gateway-shim",
                             str(registry),
                             str(log),
+                            *options(instance, int(authority.rsplit(":", 1)[1])),
                         ],
                         env=env,
                         cwd=tmp,
@@ -564,7 +723,9 @@ async def run_trial(mode, clients, trial, order, args):
                         stderr=errors,
                     )
                     ownership.register(gateway.pid)
-                    await wait_ready(gateway, revision(servers), deadline)
+                    await wait_ready(
+                        gateway, revision(servers), deadline, authority, instance
+                    )
                     gateway_start = time.perf_counter() - launch
                 except (OSError, RuntimeError, TimeoutError) as error:
                     for record in records:
@@ -582,18 +743,20 @@ async def run_trial(mode, clients, trial, order, args):
                 cohort.unavailable = "no client reached the barrier"
             if gateway is not None:
                 killed = await asyncio.to_thread(stop_gateway, gateway)
-            leftovers, port_free = await settle(ownership)
+            leftovers, port_free = await settle(ownership, authority)
             sampler.stop()
-            remaining = (
-                [] if leftovers == [] else await asyncio.to_thread(terminate, ownership)
-            )
+            survivors = []
+            if leftovers != []:
+                survivors, unverified = await asyncio.to_thread(terminate, ownership)
             measured = True
         finally:
             if not measured:
                 # Synchronous so a repeated cancel cannot skip it; bounded by
-                # GATEWAY_STOP plus the terminate waits.
+                # GATEWAY_STOP plus the TERMINATE budget.
                 abort(gateway, sampler, ownership)
-        installed, blocked = guard_evidence(read_guard(log))
+        guards = read_guard(log)
+        installed, blocked = guard_evidence(guards)
+        unregistered = unregistered_launches(guards, ownership.seen)
     wanted = {"fixture": clients} if mode == "direct" else {"gateway": 1, "fixture": 1}
     guard_ok = all(installed.get(role, 0) >= n for role, n in wanted.items())
     failures = [{"client": r.name, "error": r.error} for r in records if r.error]
@@ -604,6 +767,14 @@ async def run_trial(mode, clients, trial, order, args):
         )
     if not guard_ok:
         failures.append({"client": None, "error": f"guard not installed: {installed}"})
+    if unregistered:
+        failures.append(
+            {
+                "client": None,
+                "error": "process accounting incomplete: launches without a "
+                f"start identity {unregistered}",
+            }
+        )
     if leftovers != [] or not port_free:
         failures.append(
             {
@@ -624,6 +795,9 @@ async def run_trial(mode, clients, trial, order, args):
         "failed_snapshots": sampler.failed,
         "sampled_s": sampler.seconds,
         "owned_pids": sorted({pid for pid, _ in ownership.known}),
+        "unregistered_launches": [
+            {"role": role, "pid": pid} for role, pid in unregistered
+        ],
         "barrier": {
             "processes": cohort.processes,
             "expected": expected,
@@ -641,7 +815,8 @@ async def run_trial(mode, clients, trial, order, args):
         "cleanup": {
             "ok": leftovers == [] and port_free and not killed,
             "leftover_pids": leftovers,
-            "remaining_after_terminate": remaining,
+            "remaining_after_terminate": survivors,
+            "unverified_pids": unverified,
             "gateway_exit": None if gateway is None else gateway.returncode,
             "gateway_killed": killed,
             "port_free": port_free,
@@ -721,14 +896,25 @@ def metric(trial, name):
         # process count did not run the workload; its raw peaks stay on the
         # trial for diagnosis but give no resource comparison sample.
         seen = (trial.get("barrier") or {}).get("processes")
-        if seen is None or seen != trial["barrier"]["expected"]:
+        if trial.get("unregistered_launches") or seen is None or seen != trial["barrier"]["expected"]:
             return None
         return trial[name]
-    if name == "cold_median_s":
-        return median(trial["cold_s"])
-    if name == "warm_median_s":
-        return median(trial["warm_s"])
+    if name in LATENCY:
+        # Only a trial that ran its whole workload compares like with like.
+        # Partial samples stay on the trial and in the summary for diagnosis.
+        key = LATENCY[name]
+        samples = trial[key]
+        if len(samples) != planned_samples(trial, key):
+            return None
+        return median(samples)
     return trial[name]
+
+
+def planned_samples(trial, key):
+    """Samples of key a complete trial records: one cold per client, the rest warm."""
+    if key == "cold_s":
+        return trial["attempts"]
+    return trial["calls_planned"] - trial["attempts"]
 
 
 def verdict(direct, pooled):
@@ -825,6 +1011,25 @@ def positive(kind):
     return check
 
 
+def gateway_option(flag):
+    """Validate --instance or --port exactly as the released CLI does."""
+
+    def check(text):
+        try:
+            instance, port, _ = global_options([flag, text])
+        except ValueError as error:
+            raise argparse.ArgumentTypeError(str(error)) from None
+        return instance if flag == "--instance" else port
+
+    return check
+
+
+def endpoint(args):
+    """The gateway's (authority, instance); the released address by default."""
+    port = getattr(args, "port", None) or PORT
+    return f"{HOST}:{port}", getattr(args, "instance", None)
+
+
 def arguments(argv):
     parser = argparse.ArgumentParser(
         description="Compare direct stdio launches with one pooled gateway."
@@ -836,6 +1041,16 @@ def arguments(argv):
         "--timeout", type=positive(float), default=60, help="seconds per trial"
     )
     parser.add_argument("--output", type=Path)
+    parser.add_argument(
+        "--instance",
+        type=gateway_option("--instance"),
+        help="gateway instance name, passed to poolhouse.py (default: none)",
+    )
+    parser.add_argument(
+        "--port",
+        type=gateway_option("--port"),
+        help=f"loopback port for the gateway (default: {PORT})",
+    )
     return parser.parse_args(argv)
 
 
@@ -894,10 +1109,11 @@ async def benchmark(args):
 
 def main(argv):
     args = arguments(argv)
-    if port_open():
+    authority, instance = endpoint(args)
+    if port_open(authority):
         print(
-            f"{AUTHORITY} already accepts connections. Stop that service first: "
-            "this benchmark never measures a running gateway.",
+            f"{authority} already accepts connections. Stop that service or pick "
+            "another --port: this benchmark never measures a running gateway.",
             file=sys.stderr,
         )
         return 2
@@ -936,7 +1152,8 @@ def main(argv):
             "trial_timeout_s": args.timeout,
             "sample_interval_s": SAMPLE_INTERVAL,
             "health_interval_s": HEALTH_INTERVAL,
-            "authority": AUTHORITY,
+            "authority": authority,
+            "instance": instance,
         },
         "trials": trials,
         "summary": summary,
@@ -958,16 +1175,17 @@ def main(argv):
     return 0 if passed else 1
 
 
-def shim(registry, log):
+def shim(registry, log, selected=()):
+    """Run the released CLI as `poolhouse.py [--instance N] [--port P] serve FILE`."""
     guard(log, "gateway")
     sys.path.insert(0, str(ROOT))
-    sys.argv = [str(ROOT / "poolhouse.py"), "serve", registry]
+    sys.argv = [str(ROOT / "poolhouse.py"), *selected, "serve", registry]
     runpy.run_path(str(ROOT / "poolhouse.py"), run_name="__main__")
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--gateway-shim"] and len(sys.argv) == 4:
-        shim(sys.argv[2], sys.argv[3])
+    if sys.argv[1:2] == ["--gateway-shim"] and len(sys.argv) >= 4:
+        shim(sys.argv[2], sys.argv[3], sys.argv[4:])
     else:
         logging.disable(logging.WARNING)
         sys.exit(main(sys.argv[1:]))
