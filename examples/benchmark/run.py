@@ -575,12 +575,19 @@ def terminate(ownership, budget=TERMINATE):
     found = {}
     term_end = end - min(KILL_RESERVE, budget / 2)
     for sig, phase_end in ((signal.SIGTERM, term_end), (signal.SIGKILL, end)):
+        # Retry late discoveries and inconclusive rechecks within this phase.
+        # A confirmed send needs no repeat while the process is exiting.
+        sent = set()
         found = scan_or_alive(ownership, phase_end)
-        for identity, kib in found.items():
-            left = remaining(phase_end)
-            if kib is not None and left > MIN_LOOKUP:
-                signal_identity(identity, sig, min(PS_TIMEOUT, left))
         while found and remaining(phase_end) > 0:
+            for identity, kib in found.items():
+                left = remaining(phase_end)
+                if left <= MIN_LOOKUP:
+                    break
+                if identity in sent or kib is None:
+                    continue
+                if signal_identity(identity, sig, min(PS_TIMEOUT, left)):
+                    sent.add(identity)
             time.sleep(min(0.1, max(0, remaining(phase_end))))
             found = scan_or_alive(ownership, phase_end)
         if not found:

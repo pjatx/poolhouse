@@ -309,6 +309,30 @@ class TestProcesses(unittest.TestCase):
             self.assertEqual(bench.terminate(owner), ([], []))
         kill.assert_called_once_with((12, T), 3.0)
 
+    def test_retry_newly_verified_fixture_in_final_phase(self):
+        clock = [0.0]
+        identity = (12, T)
+        def advance(dt):
+            clock[0] += dt
+
+        def scan(owner, end):
+            if clock[0] < 7.05:
+                return {identity: None}
+            return {} if clock[0] >= 7.5 else {identity: 1}
+
+        # The first recheck after recovery is inconclusive. Once verified,
+        # send exactly one KILL even if the fixture appears on later scans.
+        with (
+            patch.object(bench.time, "monotonic", side_effect=lambda: clock[0]),
+            patch.object(bench.time, "sleep", side_effect=advance),
+            patch.object(bench, "scan_or_alive", side_effect=scan),
+            patch.object(bench, "start_time", side_effect=[bench.UNKNOWN, T]),
+            patch.object(bench.os, "kill") as kill,
+        ):
+            self.assertEqual(bench.terminate(bench.Ownership(MARKER)), ([], []))
+        kill.assert_called_once_with(12, signal.SIGKILL)
+        self.assertLess(clock[0], 10)
+
     def test_terminate_budget_covers_inspection(self):
         # Review item: include process inspection in the cleanup budget.
         ownership = bench.Ownership(MARKER)
