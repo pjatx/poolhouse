@@ -719,6 +719,76 @@ class TestInstances(unittest.TestCase):
     def cli(self, *argv):
         return cli(*argv, serve=self.serve)
 
+    def test_prepare_env_after_named_add_with_group_umask(self):
+        previous = os.umask(0o002)
+        try:
+            args = ("--instance", "b")
+            code, output = self.cli(*args, "add", demo.ROOT / "examples/custom.json")
+            self.assertEqual(code, 0, output)
+            code, output = self.cli(*args, "prepare-env")
+            self.assertEqual(code, 0, output)
+        finally:
+            os.umask(previous)
+
+    def test_prepare_env_preserves_entries_and_separates_instances(self):
+        path = self.home / ".config/poolhouse/service.env"
+        code, output = self.cli("prepare-env")
+        self.assertEqual(code, 0, output)
+        self.assertIn(str(path), output)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(path.read_bytes(), b"")
+        path.write_text("# preserve this line\n")
+        path.chmod(0o644)
+        code, output = self.cli("prepare-env")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("preserve this line", output)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.cli("--instance", "b", "prepare-env")[0], 0)
+        self.assertEqual((path.parent / "instances/b/service.env").read_bytes(), b"")
+        self.assertEqual(path.read_text(), "# preserve this line\n")
+        self.launch.assert_not_called()
+        self.ctl.assert_not_called()
+        self.serve.assert_not_called()
+
+    def test_prepare_env_repairs_unreadable_settings_in_place(self):
+        path = self.home / ".config/poolhouse/service.env"
+        path.parent.mkdir(parents=True)
+        path.write_text("# existing settings\n")
+        original = path.stat()
+        for mode in (0o200, 0o000):
+            with self.subTest(mode=mode):
+                path.chmod(mode)
+                code, output = self.cli("prepare-env")
+                self.assertEqual(code, 0, output)
+                self.assertTrue(os.path.samestat(original, path.stat()))
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(path.read_text(), "# existing settings\n")
+                self.assertNotIn("existing settings", output)
+
+    def test_prepare_env_rejects_links_special_files_and_writable_parents(self):
+        path = self.home / ".config/poolhouse/service.env"
+        path.parent.mkdir(parents=True)
+        other = self.home / "other"
+        other.write_text("# external file\n")
+        other.chmod(0o644)
+        path.symlink_to(other)
+        self.assertEqual(self.cli("prepare-env")[0], 1)
+        path.unlink()
+        os.link(other, path)
+        self.assertEqual(self.cli("prepare-env")[0], 1)
+        self.assertEqual(other.stat().st_mode & 0o777, 0o644)
+        path.unlink()
+        os.mkfifo(path)
+        self.assertEqual(self.cli("prepare-env")[0], 1)
+        path.unlink()
+        path.parent.chmod(0o777)
+        self.assertEqual(self.cli("prepare-env")[0], 1)
+        self.assertFalse(path.exists())
+        path.parent.rmdir()
+        path.parent.symlink_to(self.home)
+        self.assertEqual(self.cli("prepare-env")[0], 1)
+        self.assertFalse((self.home / "service.env").exists())
+
     def files(self):
         return sorted(p for p in self.home.rglob("*") if p.is_file())
 
