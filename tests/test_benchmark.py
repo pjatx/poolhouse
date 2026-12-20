@@ -888,7 +888,7 @@ def reap_fixtures(tmpdir, end):
         except (OSError, ValueError, subprocess.SubprocessError):
             rows = []
         for pid, _, _, start, args in rows:
-            if logs.intersection(args.split()):
+            if any(f" {log} " in f" {args} " for log in logs):
                 identities.add((pid, start))
     for identity in identities:
         left = bench.remaining(end)
@@ -953,7 +953,7 @@ HUNG_RUNNER = textwrap.dedent(
 
 class TestEndToEnd(unittest.TestCase):
     def test_detached_fixture_without_guard_uses_private_log_marker(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(prefix="benchmark runs ") as tmp:
             folder = Path(tmp) / "bench-detached"
             folder.mkdir()
             log = folder / "guard.log"
