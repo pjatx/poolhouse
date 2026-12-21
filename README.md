@@ -34,7 +34,14 @@ Two clients. One MCP server. Separate replies.
 
 Run `./poolhouse init` to choose from detected local MCP servers or a bundled example. Select which clients can use each server. Review the commands and HTTP settings before saving. The wizard only writes to the Poolhouse registry.
 
-Set up [client passes](#client-passes), start the gateway and replace the selected launch entries in your clients. Run `./poolhouse config editor` to print the settings again, using your own client name. [See supported formats and setup steps](OPERATIONS.md#guided-setup).
+For a new setup, generate private passes and client settings, then start the gateway.
+
+```sh
+./poolhouse setup
+./poolhouse serve --setup
+```
+
+Poolhouse prints the settings folder and filenames. Each client gets a config and a private environment file. [Connect with the generated files](OPERATIONS.md#generate-client-settings) or [use your own passes](#client-passes). Run `./poolhouse config editor` to print the settings again, using your own client name. [See supported formats and setup steps](OPERATIONS.md#guided-setup).
 
 ## Keep it running
 
@@ -75,7 +82,7 @@ Use Poolhouse on a single machine you control, with trusted local processes. Kee
 
 ## Client passes
 
-Give every client a different random pass. Use your secret manager to generate a 32-byte value in lowercase hex for each one. Keep these values outside the repo. The gateway needs each pass listed by the registry. Each client needs just its own.
+The [setup command](OPERATIONS.md#generate-client-settings) can make the passes for you. If you manage them yourself, give every client a different random pass. Use your secret manager to generate a 32-byte value in lowercase hex for each one. Keep these values outside the repo. The gateway needs each pass listed by the registry. Each client needs just its own.
 
 | Environment variable | Used by |
 | --- | --- |

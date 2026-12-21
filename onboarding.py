@@ -130,6 +130,11 @@ def discover(specs, existing, validate):
     return [(name, entry) for (name, _), entry in choices.items()]
 
 
+def default_format(client):
+    kind = client.partition("-")[0]
+    return {"codex": "toml", "hermes": "yaml"}.get(kind, "json")
+
+
 def render(entries, client, authority, fmt=None, command="./poolhouse"):
     routes = {
         aliases(name, e)[client]: f"http://{authority}/servers/{name}/mcp"
@@ -139,8 +144,7 @@ def render(entries, client, authority, fmt=None, command="./poolhouse"):
     if not routes:
         raise ValueError(f"No servers for that client. See {command} list.")
     # A profile such as hermes-work takes the default of the client before the hyphen.
-    kind = client.partition("-")[0]
-    fmt = fmt or {"codex": "toml", "hermes": "yaml"}.get(kind, "json")
+    fmt = fmt or default_format(client)
     key = pass_name(client)
     if fmt == "toml":
         return "\n\n".join(
@@ -164,7 +168,8 @@ def clients(entries):
 
 def instructions(entries, command="./poolhouse"):
     print(
-        "Supply a different random 32-byte hex pass for each client to the gateway and the matching client."
+        f"New gateway? Run {command} setup to generate passes and client files.\n"
+        "Or supply a different random 32-byte hex pass for each client to the gateway and the matching client."
     )
     for client in clients(entries):
         print(f"  {pass_name(client)}   {command} config {client}")

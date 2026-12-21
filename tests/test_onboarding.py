@@ -160,6 +160,95 @@ class TestInit(unittest.TestCase):
         self.assertEqual(self.registry.read_bytes(), original)
 
 
+    def test_setup_private_repeat_and_clients(self):
+        before = [p.read_bytes() for p in self.paths]
+        self.cli("init", answers=["1", "", "yes"])
+        service = self.registry.parent / "service.env"
+        service.write_text("# keep\n")
+        output = self.cli("setup")
+        folder = self.registry.parent / "setup"
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        snapshot = {p: p.read_bytes() for p in folder.iterdir()}
+        gateway = (folder / "gateway.env").read_text().splitlines()
+        self.assertEqual(len(gateway), 2)
+        self.assertEqual(len(set(line.split("=")[1] for line in gateway)), 2)
+        self.assertIn("DOCS_KEY", output)
+        for profile, line in zip(("claude", "codex"), gateway):
+            self.assertRegex(line, "^POOLHOUSE_" + profile.upper() + "=[0-9a-f]{64}$")
+            self.assertEqual((folder / f"client-{profile}.env").read_text(), line + "\n")
+            self.assertNotIn(line.split("=")[1], output)
+        for p in snapshot:
+            self.assertEqual(p.stat().st_mode & 0o777, 0o600)
+        for name, fmt in [("claude", "json"), ("codex", "toml")]:
+            self.assertEqual((folder / f"{name}.{fmt}").read_text(), self.cli("config", name))
+        self.assertIn("Reusing", self.cli("setup"))
+        self.assertEqual(snapshot, {p: p.read_bytes() for p in folder.iterdir()})
+        self.assertEqual(service.read_text(), "# keep\n")
+        self.assertEqual([p.read_bytes() for p in self.paths], before)
+
+    def test_serve_generated_passes(self):
+        self.cli("init", answers=["1", "", "yes"])
+        self.cli("setup")
+        self.cli("serve", "--setup", str(self.registry), fail=True)
+        with patch.dict(os.environ, {"POOLHOUSE_CODEX": "conflict"}):
+            self.cli("serve", "--setup", fail=True)
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(management, "check_port"),
+            patch.object(poolhouse, "serve") as serve,
+        ):
+            async def verify(*args, **kwargs):
+                for profile in ("claude", "codex"):
+                    key = management.pass_name(profile)
+                    path = self.registry.parent / "setup" / f"client-{profile}.env"
+                    self.assertTrue(path.read_text() == f"{key}={os.environ[key]}\n")
+            serve.side_effect = verify
+            self.cli("serve", "--setup")
+            serve.assert_awaited_once()
+
+    def test_setup_instance_alias_and_format(self):
+        self.cli("setup", fail=True)
+        args = ("--instance", "test", "--port", "19223")
+        reg = self.registry.parent / "instances/test/servers.json"
+        reg.parent.mkdir(parents=True)
+        reg.write_text(json.dumps({"docs": {"command": "example", "clients":
+            {"terminal": "wiki", "hermes-work": "read", "gateway": "alias"}}}))
+        self.cli(*args, "setup", "--format", "unknown=json", fail=True)
+        self.cli(*args, "setup", "--format", "terminal=xml", fail=True)
+        folder = reg.parent / "setup"
+        self.assertFalse(folder.exists())
+        output = self.cli(*args, "setup", "--format", "terminal=toml")
+        self.assertIn("--instance test --port 19223 serve --setup", output)
+        route = tomllib.loads((folder / "terminal.toml").read_text())["mcp_servers"]["wiki"]
+        self.assertEqual(route["url"], "http://127.0.0.1:19223/servers/docs/mcp")
+        self.assertIn("POOLHOUSE_HERMES_WORK", (folder / "hermes-work.yaml").read_text())
+        self.assertEqual(len((folder / "gateway.env").read_text().splitlines()), 3)
+        self.assertEqual(len((folder / "client-gateway.env").read_text().splitlines()), 1)
+        self.assertFalse((self.registry.parent / "setup").exists())
+
+    def test_setup_refuses_changed_or_linked_files(self):
+        self.cli("init", answers=["1", "", "yes"])
+        self.cli("setup")
+        folder = self.registry.parent / "setup"
+        path = folder / "claude.json"
+        self.cli("--port", "19998", "setup", fail=True)
+        path.write_text("keep")
+        self.cli("setup", fail=True)
+        self.assertEqual(path.read_text(), "keep")
+        path.unlink()
+        path.symlink_to(self.paths[0])
+        self.cli("setup", fail=True)
+        path.unlink()
+        path.write_text(self.cli("config", "claude"))
+        path.chmod(0o600)
+        gateway = folder / "gateway.env"
+        gateway.chmod(0o644)
+        self.cli("setup", fail=True)
+        gateway.unlink()
+        gateway.symlink_to(self.paths[0])
+        self.cli("setup", fail=True)
+
+
 class TestProfiles(unittest.TestCase):
     servers = {
         "docs": {
