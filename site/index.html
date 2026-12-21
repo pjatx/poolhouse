@@ -736,27 +736,12 @@ uv run --locked demo.py</pre>
                 </p>
               </details>
               <details>
-                <summary>02 &nbsp; Give each client a pass.</summary>
+                <summary>02 &nbsp; Make the passes and start the gateway.</summary>
                 <p>
-                  In your secret manager, generate two different random 32-byte
-                  values in lowercase hex. Load both into the gateway’s
-                  environment and only the matching one into each client.
+                  For a new gateway, Poolhouse can generate a private pass
+                  and settings for each client. Use these commands for the
+                  editor and terminal example. Only filenames appear on screen.
                 </p>
-                <div class="codebox">
-                  <div class="codehead">
-                    <span>Environment names</span
-                    ><button
-                      class="copytext"
-                      type="button"
-                      aria-label="Copy Environment names"
-                    >
-                      Copy
-                    </button>
-                  </div>
-                  <pre tabindex="0">
-POOLHOUSE_EDITOR
-POOLHOUSE_TERMINAL</pre>
-                </div>
                 <div class="codebox">
                   <div class="codehead">
                     <span>Terminal 1</span
@@ -768,7 +753,8 @@ POOLHOUSE_TERMINAL</pre>
                       Copy
                     </button>
                   </div>
-                  <pre tabindex="0">./poolhouse serve</pre>
+                  <pre tabindex="0">./poolhouse setup --format terminal=toml
+./poolhouse serve --setup</pre>
                 </div>
                 <div class="codebox">
                   <div class="codehead">
@@ -798,9 +784,17 @@ POOLHOUSE_TERMINAL</pre>
                 <summary>03 &nbsp; Point both clients at Poolhouse.</summary>
                 <p>
                   Use two clients on this computer that support Streamable HTTP.
-                  Check that each client supports the header and environment
-                  syntax shown. Merge the matching snippet into its config.
-                  Replace any direct launch of this server, then reconnect.
+                  In <code>~/.config/poolhouse/setup</code>, give the editor
+                  <code>editor.json</code> and <code>client-editor.env</code>.
+                  Give the terminal <code>terminal.toml</code> and
+                  <code>client-terminal.env</code>. Keep <code>gateway.env</code>
+                  for the gateway alone.
+                </p>
+                <p>
+                  Load each client’s environment file in its launcher.
+                  Use the matching config directly or merge the entries below.
+                  Replace the original launch and reconnect.
+                  <a href="https://github.com/pjatx/poolhouse/blob/main/OPERATIONS.md#generate-client-settings">See the client guide ↗</a>
                 </p>
                 <div class="codebox">
                   <div class="codehead">
@@ -853,28 +847,8 @@ bearer_token_env_var = "POOLHOUSE_TERMINAL"</pre>
                 <summary>04 &nbsp; Let it run in the background.</summary>
                 <p>
                   Optional. Press Ctrl-C in the first terminal. Keep the checkout
-                  in place after installation. Create a private settings file
-                  with the command below. If the file already exists,
-                  Poolhouse keeps its contents.
-                </p>
-                <div class="codebox">
-                  <div class="codehead">
-                    <span>Terminal</span
-                    ><button
-                      class="copytext"
-                      type="button"
-                      aria-label="Copy prepare-env command"
-                    >
-                      Copy
-                    </button>
-                  </div>
-                  <pre tabindex="0">
-./poolhouse prepare-env</pre>
-                </div>
-                <p>
-                  After the command prints the file path, use your secret manager
-                  to add the two passes from step 02 to that file, one
-                  <code>NAME=value</code> per line. Then install the service.
+                  in place after installation. Reuse the private gateway
+                  file from step 02.
                   <a href="https://github.com/pjatx/poolhouse/blob/main/OPERATIONS.md#install-a-background-service">Prefer a secret manager wrapper?</a>
                 </p>
                 <div class="codebox">
@@ -889,7 +863,7 @@ bearer_token_env_var = "POOLHOUSE_TERMINAL"</pre>
                     </button>
                   </div>
                   <pre tabindex="0">
-./poolhouse install --env-file ~/.config/poolhouse/service.env
+./poolhouse install --env-file ~/.config/poolhouse/setup/gateway.env
 ./poolhouse status</pre>
                 </div>
                 <p class="note">
@@ -946,8 +920,12 @@ bearer_token_env_var = "POOLHOUSE_TERMINAL"</pre>
                 </div>
                 <p class="note">
                   The registry changes immediately. The running gateway picks up
-                  changes on restart. In foreground mode use Ctrl-C and run
-                  <code>./poolhouse serve</code> again.
+                  changes on restart. For the foreground setup in step 02,
+                  skip <code>./poolhouse restart</code>. Press Ctrl-C and run
+                  <code>./poolhouse serve --setup</code> again. Use
+                  <code>./poolhouse config editor</code> and
+                  <code>./poolhouse config terminal --format toml</code>
+                  to get the updated client settings.
                   <a
                     href="https://github.com/pjatx/poolhouse/blob/main/OPERATIONS.md#add-or-remove-a-server"
                     >Registry guide ↗</a

@@ -18,7 +18,7 @@ By default the wizard checks only the top-level MCP entries in `~/.claude.json`,
 - Discovery supports simple executable names or absolute paths, single-package npx and uvx launches, and common GitHub and Sentry commands. It skips saved names, hosted connections, disabled servers, literal environment values and unsupported options. Use [a reviewed recipe](COOKBOOK.md) for custom arguments and wrappers.
 - The wizard never launches commands or changes your clients. If you have no local servers yet, choose the **custom** bundled example to try the check-in tool.
 
-Next, supply [client passes](README.md#client-passes) and any required upstream environment variables. [Start the gateway](#in-the-foreground) or use `./poolhouse restart` for an installed service. Check `./poolhouse status` before replacing local entries. To print all saved routes for a client, run one of these commands with a name you selected.
+For a new gateway, [generate client settings](#generate-client-settings). If you already manage secrets, supply [client passes](README.md#client-passes) and any required upstream environment variables. [Start the gateway](#in-the-foreground) or use `./poolhouse restart` for an installed service. Check `./poolhouse status` before replacing local entries. To print all saved routes for a client, run one of these commands with a name you selected.
 
 ```sh
 ./poolhouse config editor
@@ -26,6 +26,32 @@ Next, supply [client passes](README.md#client-passes) and any required upstream 
 ```
 
 The defaults are TOML for `codex`, YAML for `hermes` and JSON for other names. These are [client-specific templates](README.md#connect-a-client). Check that your client supports the header and environment variable syntax. Merge just the relevant entries, keep a backup of your original launch settings and reconnect. Try a read from each client.
+
+## Generate client settings
+
+After `./poolhouse init` or `./poolhouse add`, run these commands in the checkout.
+
+```sh
+./poolhouse setup
+./poolhouse serve --setup
+```
+
+Setup writes a private folder next to the saved registry, normally `~/.config/poolhouse/setup`. A named instance has its own folder. Put the same `--instance` and `--port` options before both commands when using them. Supply any upstream variables listed by setup separately. Keep the checkout and the generated files private. No client files or existing `service.env` are edited.
+
+- **Gateway** uses `gateway.env` with one random pass per profile. `serve --setup` loads these passes only with the saved registry and refuses conflicting environment values. For a background service, stop the foreground process and run `./poolhouse install --env-file ~/.config/poolhouse/setup/gateway.env` instead. The service must also receive any upstream credentials. Existing service environment variables take precedence.
+- **Client** gets its settings file and only its own `client-NAME.env`. For example, `codex.toml` refers to the variable defined in `client-codex.env`. Load the latter through the client launcher. Use the settings file directly when supported, or back up the old configuration and merge the relevant entries. Replace any matching local launch to avoid running two copies. Never load `gateway.env` into a client.
+- **Formats** default to TOML for Codex, YAML for Hermes and JSON otherwise. For a different format run `./poolhouse setup --format terminal=toml` on the first run. Repeat the flag for other profiles.
+
+For a clean [Claude Code session](https://code.claude.com/docs/en/cli-reference) with a profile named `claude`, you can try the generated settings without pasting JSON. Run this in another terminal with no old pass exported.
+
+```sh
+dir="$HOME/.config/poolhouse/setup"
+uv run --no-project --env-file "$dir/client-claude.env" claude --strict-mcp-config --mcp-config "$dir/claude.json"
+```
+
+The strict flag limits that session to the selected MCP config. Close the session to return to your usual configuration. See [uv environment files](https://docs.astral.sh/uv/concepts/projects/run/#environment-files).
+
+**Repeat setup.** Running the same setup command again checks the files and reuses the passes. If profiles, aliases, formats or ports change, use `./poolhouse config NAME` for updated settings where the passes are still valid. To regenerate everything, stop the gateway, move the existing `setup` folder to a private backup, run setup again, then update all clients and restart. This rotates every pass. To roll back, stop the gateway and restore the original registry, setup folder and client settings together.
 
 ## Start with one server
 
@@ -42,7 +68,7 @@ Choose one way to start.
 
 ### In the foreground
 
-Supply the passes in the gateway's environment and start the process.
+If you generated passes with `./poolhouse setup`, use `./poolhouse serve --setup` every time you start the gateway. Otherwise supply the passes in the gateway's environment and start the process.
 
 ```sh
 ./poolhouse serve
@@ -120,7 +146,7 @@ To remove a second instance, first stop its gateway. If you ran `poolhouse-b ser
 
 1. Choose a [recipe](COOKBOOK.md) or provide your own registry file. Use `--client` once per client to replace a recipe's client list. Without that option Poolhouse keeps the original list. Supply any new passes and upstream variables to the gateway's startup environment.
 2. Import the file. Duplicate names are rejected and invalid imports leave the existing registry intact. The registry is a saved copy. Changing the original example later has no effect.
-3. Restart when clients are idle, then check health. For a foreground process, use Ctrl-C and run `./poolhouse serve` again in place of `restart`.
+3. Restart when clients are idle, then check health. The `restart` commands below are for an installed service. In the foreground, press Ctrl-C and repeat your original command. Use `./poolhouse serve --setup` for generated passes or `./poolhouse serve` for passes supplied by your shell. Keep the same instance and port options.
 
 ```sh
 ./poolhouse add examples/context7.json --client editor --client terminal
@@ -129,7 +155,7 @@ To remove a second instance, first stop its gateway. If you ran `poolhouse-b ser
 ./poolhouse status
 ```
 
-Once the server is up, configure its URL in each client. Remove any direct launch command for the same server to avoid starting extra copies.
+Once the server is up, use `./poolhouse config editor` and `./poolhouse config terminal --format toml` to get the updated URLs. The files generated by `setup` are snapshots. If the set of client profiles changes, [update the passes](#generate-client-settings) before restarting. Remove any direct launch command for the same server to avoid starting extra copies.
 
 To remove a server, disconnect its URL in the clients. Then remove its registry entry and restart the gateway.
 
