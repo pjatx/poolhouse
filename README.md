@@ -2,7 +2,7 @@
 
 [![Pool rule No. 1. No running duplicate MCP servers. Five coding sessions share three servers through Poolhouse.](site/social.png)](https://poolhouse.wtf/)
 
-[Try the interactive pool](https://poolhouse.wtf/) · [Quick start](#quick-start) · [Run in the background](OPERATIONS.md#install-a-background-service) · [Server cookbook](COOKBOOK.md) · [Connect a client](#connect-a-client)
+[MIT License](LICENSE) · [Try the interactive pool](https://poolhouse.wtf/) · [Quick start](#quick-start) · [Run in the background](OPERATIONS.md#install-a-background-service) · [Server cookbook](COOKBOOK.md) · [Connect a client](#connect-a-client)
 
 Open a second coding session and you might start a second copy of every local MCP server. Open five sessions with the same three servers and you can end up running 15 processes.
 
