@@ -1,6 +1,7 @@
 [project]
 name = "poolhouse"
 version = "0.1.0"
+license = "MIT"
 description = "Share local MCP servers across coding sessions."
 requires-python = ">=3.13,<3.14"
 dependencies = [
